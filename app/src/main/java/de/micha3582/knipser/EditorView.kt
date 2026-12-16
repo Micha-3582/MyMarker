@@ -20,7 +20,7 @@ class EditorView(ctx: Context) : View(ctx) {
     private val redoS = ArrayList<State>()
     private val dctx = DrawCtx()
 
-    var tool = Tool.ARROW
+    var tool = Tool.POINTER
         set(v) { if (v != field) sticky = false; dimStage = 0; field = v; cropRect = null; lasso = null; if (v != Tool.POINTER) select(null); invalidate(); onSelect?.invoke() }
     var color = Color.parseColor("#E53935")
     var thick = 4f

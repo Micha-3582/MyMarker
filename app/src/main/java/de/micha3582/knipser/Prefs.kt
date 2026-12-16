@@ -12,6 +12,8 @@ object Prefs {
     var color: Int? get() = if (sp.contains("color")) sp.getInt("color", 0) else null; set(v) { if (v != null) put("color", v) }
     fun getThick(tool: String, d: Float) = sp.getFloat("thick_$tool", d)
     fun setThick(tool: String, v: Float) = sp.edit().putFloat("thick_$tool", v).apply()
+    var autoSave get() = sp.getBoolean("autoSave", true); set(v) = sp.edit().putBoolean("autoSave", v).apply()
+    var clipSave get() = sp.getBoolean("clipSave", true); set(v) = sp.edit().putBoolean("clipSave", v).apply()
     var imageBar get() = sp.getBoolean("imageBar", false); set(v) = sp.edit().putBoolean("imageBar", v).apply()
     fun getF(k: String, d: Float) = sp.getFloat(k, d)
     fun setF(k: String, v: Float) = sp.edit().putFloat(k, v).apply()

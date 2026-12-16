@@ -203,11 +203,29 @@ data class PenEl(val pts: List<PointF>, override val color: Int, val width: Floa
     }
 }
 
-data class TextEl(val text: String, val pos: PointF, override val color: Int, val size: Float, override val rot: Float = 0f) : Element() {
-    private fun paint() = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = this@TextEl.color; textSize = size; typeface = Typeface.DEFAULT_BOLD }
+val FONT_NAMES = arrayOf("Standard", "Serif", "Schreibmaschine", "Schmal", "Fein", "Extra fett", "Handschrift", "Casual", "Serif-Schreibmaschine")
+private val FONT_FAMILIES = arrayOf("sans-serif", "serif", "monospace", "sans-serif-condensed", "sans-serif-light", "sans-serif-black", "cursive", "casual", "serif-monospace")
+fun fontFace(font: Int, bold: Boolean, italic: Boolean): Typeface =
+    Typeface.create(FONT_FAMILIES[font.coerceIn(0, FONT_FAMILIES.size - 1)], (if (bold) 1 else 0) or (if (italic) 2 else 0))
+
+data class TextEl(
+    val text: String, val pos: PointF, override val color: Int, val size: Float, override val rot: Float = 0f,
+    val font: Int = 0, val bold: Boolean = true, val italic: Boolean = false,
+    val shadow: Boolean = false, val shDist: Int = 8, val shAngle: Int = 45, val shBlur: Int = 6, val shAlpha: Int = 60
+) : Element() {
+    private fun paint() = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = this@TextEl.color; textSize = size; typeface = fontFace(font, bold, italic) }
     override fun draw(c: Canvas, ctx: DrawCtx) {
         val p = paint(); val fm = p.fontMetrics
-        rotated(c) { text.split('\n').forEachIndexed { i, l -> c.drawText(l, pos.x, pos.y - fm.ascent + i * (fm.descent - fm.ascent), p) } }
+        rotated(c) {
+            if (shadow) {
+                val q = paint(); q.color = Color.argb(shAlpha * 255 / 100, 0, 0, 0)
+                if (shBlur > 0) q.maskFilter = BlurMaskFilter(size * shBlur / 100f, BlurMaskFilter.Blur.NORMAL)
+                val dx = (size * shDist / 100f * cos(Math.toRadians(shAngle.toDouble()))).toFloat()
+                val dy = (size * shDist / 100f * sin(Math.toRadians(shAngle.toDouble()))).toFloat()
+                text.split('\n').forEachIndexed { i, l -> c.drawText(l, pos.x + dx, pos.y - fm.ascent + dy + i * (fm.descent - fm.ascent), q) }
+            }
+            text.split('\n').forEachIndexed { i, l -> c.drawText(l, pos.x, pos.y - fm.ascent + i * (fm.descent - fm.ascent), p) }
+        }
     }
     override fun bounds(): RectF {
         val p = paint(); val fm = p.fontMetrics; val ls = text.split('\n')

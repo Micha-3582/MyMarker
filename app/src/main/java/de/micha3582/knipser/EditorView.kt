@@ -119,6 +119,7 @@ class EditorView(ctx: Context) : View(ctx) {
         tool = Tool.POINTER; selected = n; onSelect?.invoke()
     }
     var sticky = false
+    var textStyle: (TextEl) -> TextEl = { it }
     fun updateSelected(f: (Element) -> Element?) { val s = selected ?: return; val n = f(s) ?: return; if (n !== s) replace(s, n) }
     fun reorder(dir: Int) {
         val s = selected ?: return; val i = els.indexOf(s); val j = i + dir
@@ -130,7 +131,7 @@ class EditorView(ctx: Context) : View(ctx) {
     fun addText(t: String, pos: PointF, editing: TextEl?) {
         if (t.isBlank()) return
         if (editing != null) replace(editing, editing.copy(text = t))
-        else { val n = TextEl(t, pos, color, (8 + thick * 2.2f) * unit); finishNew(n) }
+        else { val n = textStyle(TextEl(t, pos, color, (8 + thick * 2.2f) * unit)); finishNew(n) }
     }
     fun addImage(b: Bitmap) {
         val img = bmp ?: return

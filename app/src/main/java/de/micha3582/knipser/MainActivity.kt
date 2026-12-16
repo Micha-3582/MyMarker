@@ -42,6 +42,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var thickBar: SeekBar
     private lateinit var optRow: LinearLayout
     private lateinit var imageBar: LinearLayout
+    private lateinit var imageBars: LinearLayout
     private lateinit var swatchRow: LinearLayout
     private val toolBtns = HashMap<Tool, IconButton>()
     private val toolThick = HashMap<Tool, Float>()
@@ -59,8 +60,6 @@ class MainActivity : ComponentActivity() {
         Color.parseColor("#1E88E5"), Color.parseColor("#8E24AA"), Color.BLACK, Color.WHITE, Color.parseColor("#9E9E9E"), Color.parseColor("#37474F"))
 
     private val picker = registerForActivityResult(ActivityResultContracts.GetContent()) { uri -> if (uri != null) load(uri) }
-    private val insertPicker = registerForActivityResult(ActivityResultContracts.GetContent()) { uri -> if (uri != null) decode(uri)?.let { ed.addImage(it) } }
-    private val saveAs = registerForActivityResult(ActivityResultContracts.CreateDocument("image/*")) { uri -> if (uri != null) writeTo(uri) }
     private val permReq = registerForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
         if (ok && pendingSave) save() else if (!ok) toast("Ohne Speicher-Berechtigung kann nicht gespeichert werden")
         pendingSave = false
@@ -75,6 +74,8 @@ class MainActivity : ComponentActivity() {
         ed.onTextRequest = { p, existing -> askText(p, existing) }
         ed.onCropRequest = { r -> askCrop(r) }
         ed.onDimText = { d, isNew -> askDim(d, isNew) }
+        ed.textStyle = { t -> t.copy(font = Prefs.tFont, bold = Prefs.tBold, italic = Prefs.tItalic, shadow = Prefs.tShadow,
+            shDist = Prefs.tShDist, shAngle = Prefs.tShAngle, shBlur = Prefs.tShBlur, shAlpha = Prefs.tShAlpha) }
         ed.onPicked = { c -> setColor(c); ed.tool = prevTool; ed.applyColor(); refresh() }
 
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(Color.parseColor("#1B1B1B")) }
@@ -96,14 +97,14 @@ class MainActivity : ComponentActivity() {
         }
         lateinit var imgToggle: IconButton
         imgToggle = tb(IconButton(this, Ic.IMAGE, null, "Bild-Leiste (Drehen, Spiegeln, Größe …)")) {
-            val on = imageBar.visibility != View.VISIBLE; imageBar.visibility = if (on) View.VISIBLE else View.GONE; Prefs.imageBar = on; imgToggle.active = on
+            val on = imageBars.visibility != View.VISIBLE; imageBars.visibility = if (on) View.VISIBLE else View.GONE; Prefs.imageBar = on; imgToggle.active = on
         }
         imgToggle.active = Prefs.imageBar
         btnFront = tb(IconButton(this, Ic.FRONT, null, "Element nach vorne")) { ed.reorder(1) }
         btnBack = tb(IconButton(this, Ic.BACK, null, "Element nach hinten")) { ed.reorder(-1) }
         tb(IconButton(this, Ic.SHARE, null, "Teilen")) { share() }
         tb(IconButton(this, Ic.SAVE, null, "Speichern")) { saveClicked() }
-        tb(IconButton(this, Ic.MORE, null, "Weitere Funktionen")) { moreMenu() }.apply { fillIcon = true }
+        tb(IconButton(this, Ic.MORE, null, "Optionen")) { optionsDialog() }.apply { fillIcon = true }
         root.addView(top)
 
         // Werkzeuge
@@ -127,21 +128,37 @@ class MainActivity : ComponentActivity() {
         root.addView(hscroll(tools).apply { setBackgroundColor(Color.parseColor("#262626")) })
 
         // Einklappbare Leiste „Bild“ (Drehen, Spiegeln, Größe …)
-        imageBar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setBackgroundColor(Color.parseColor("#2A2A2A")); setPadding(dp(2), dp(2), dp(2), dp(2)); visibility = if (Prefs.imageBar) View.VISIBLE else View.GONE }
+        imageBar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setBackgroundColor(Color.parseColor("#2A2A2A")); setPadding(dp(2), dp(2), dp(2), dp(2)); }
         listOf(
             Triple("Links", "M6,12 A7,7 0 1 1 12,19 M6,12 L3,9 M6,12 L9,9", { fx { Fx.rotate(it, 270f) } }),
             Triple("Rechts", "M18,12 A7,7 0 1 0 12,19 M18,12 L21,9 M18,12 L15,9", { fx { Fx.rotate(it, 90f) } }),
             Triple("Spiegeln", "M12,3 V21 M8,7 L3,12 L8,17 Z M16,7 L21,12 L16,17 Z", { fx { Fx.flip(it, true) } }),
             Triple("Kippen", "M3,12 H21 M7,8 L12,3 L17,8 Z M7,16 L12,21 L17,16 Z", { fx { Fx.flip(it, false) } }),
             Triple("Größe", "M5,19 L19,5 M19,5 H12 M19,5 V12 M5,19 H12 M5,19 V12", { if (ed.hasImage()) resizeDialog() }),
-            Triple("Rand", "M8,8 H16 V16 H8 Z M3,3 H21 V21 H3 Z", { canvasDialog() }),
+            Triple("Rand", "M12,3 V8 M12,21 V16 M3,12 H8 M21,12 H16 M9,9 H15 V15 H9 Z", { canvasDialog() }),
             Triple("Hell", "M12,4 A8,8 0 1 0 12,20 A8,8 0 1 0 12,4 Z M12,4 V20", { brightDialog() }),
             Triple("Grau", "M4,4 H20 V20 H4 Z M12,4 V20 M4,12 H12", { fx { Fx.matrix(it, Fx.gray) } })
         ).forEach { (n, ic, act) ->
             val b = IconButton(this, ic, n); b.setOnClickListener { if (ed.hasImage()) act() else toast("Erst ein Bild öffnen") }
             imageBar.addView(b, LinearLayout.LayoutParams(0, dp(52), 1f))
         }
-        root.addView(imageBar)
+        val imageBar2 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setBackgroundColor(Color.parseColor("#2A2A2A")); setPadding(dp(2), 0, dp(2), dp(2)) }
+        listOf(
+            Triple("Farbton", "M12,3 C12,3 5,11 5,15 A7,7 0 0 0 19,15 C19,11 12,3 12,3 Z", { sliders("Farbton / Sättigung", listOf(Triple("Farbton", -180..180, 0), Triple("Sättigung", -100..100, 0), Triple("Helligkeit", -100..100, 0))) { v -> fx { Fx.matrix(it, Fx.hueSat(v[0], v[1], v[2])) } } }),
+            Triple("Balance", "M12,3 V21 M5,8 H19 M5,8 L2,14 H8 Z M19,8 L16,14 H22 Z", { sliders("Farbbalance", listOf(Triple("Rot", -100..100, 0), Triple("Grün", -100..100, 0), Triple("Blau", -100..100, 0))) { v -> fx { Fx.matrix(it, Fx.balance(v[0], v[1], v[2])) } } }),
+            Triple("Invert.", "M3,3 H14 V14 H3 Z M10,10 H21 V21 H10 Z", { fx { Fx.matrix(it, Fx.invert) } }),
+            Triple("Schärfen", "M12,3 L21,20 H3 Z M12,10 V15", { fx { Fx.sharpen(it) } }),
+            Triple("Auflösen", "M4,4 H10 V10 H4 Z M14,4 H20 V10 H14 Z M4,14 H10 V20 H4 Z M14,14 H20 V20 H14 Z", { sliders("Auflösen", listOf(Triple("Blockgröße", 2..80, 12))) { v -> fx { Fx.pixelate(it, v[0]) } } }),
+            Triple("Rahmen", "M3,3 H21 V21 H3 Z M7,7 H17 V17 H7 Z", { sliders("Rahmen (aktuelle Farbe)", listOf(Triple("Breite", 1..80, 6))) { v -> val c = ed.color; fx { Fx.border(it, v[0], c) } } }),
+            Triple("Schatten", "M4,4 H15 V15 H4 Z M18,8 V18 H8 M20,11 V20 H11", { sliders("Schatten", listOf(Triple("Abstand", 0..40, 6), Triple("Weichheit", 1..40, 7), Triple("Deckkraft", 5..100, 50))) { v -> fx { Fx.shadow(it, v[0], v[1], v[2]) } } }),
+            Triple("Marke", "M4,20 L12,4 L20,20 M7.5,14 H16.5", { watermarkDialog() })
+        ).forEach { (n, ic, act) ->
+            val b = IconButton(this, ic, n); b.setOnClickListener { if (ed.hasImage()) act() else toast("Erst ein Bild öffnen") }
+            imageBar2.addView(b, LinearLayout.LayoutParams(0, dp(52), 1f))
+        }
+        imageBars = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; visibility = if (Prefs.imageBar) View.VISIBLE else View.GONE }
+        imageBars.addView(imageBar); imageBars.addView(imageBar2)
+        root.addView(imageBars)
 
         // Optionen zum Werkzeug
         optRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dp(6), 0, dp(6), 0) }
@@ -252,6 +269,8 @@ class MainActivity : ComponentActivity() {
 
     private fun selectionChanged() {
         val s = ed.selected
+        (s as? TextEl)?.let { t -> Prefs.tFont = t.font; Prefs.tBold = t.bold; Prefs.tItalic = t.italic; Prefs.tShadow = t.shadow
+            Prefs.tShDist = t.shDist; Prefs.tShAngle = t.shAngle; Prefs.tShBlur = t.shBlur; Prefs.tShAlpha = t.shAlpha }
         if (s != null) {
             s.color?.let { ed.color = it }
             s.thick(ed.unit)?.let { t -> ed.thick = t.coerceIn(1f, 20f); syncing = true; thickBar.progress = (ed.thick.roundToInt() - 1).coerceIn(0, 19); syncing = false }
@@ -287,7 +306,7 @@ class MainActivity : ComponentActivity() {
     private fun buildOptions() {
         optRow.removeAllViews()
         val sel = ed.selected
-        val ctx = when { sel is LineEl -> if (sel.arrow) Tool.ARROW else Tool.LINE; sel is FormEl -> Tool.RECT; sel is DimEl -> Tool.DIM; sel != null -> Tool.POINTER; else -> ed.tool }
+        val ctx = when { sel is LineEl -> if (sel.arrow) Tool.ARROW else Tool.LINE; sel is FormEl -> Tool.RECT; sel is DimEl -> Tool.DIM; sel is TextEl -> Tool.TEXT; sel != null -> Tool.POINTER; else -> ed.tool }
         val selLine = sel as? LineEl; val selForm = sel as? FormEl
         fun dashChip() {
             val cur = selLine?.dash ?: selForm?.dash ?: Prefs.dash
@@ -299,6 +318,23 @@ class MainActivity : ComponentActivity() {
             }
         }
         when (ctx) {
+            Tool.TEXT -> {
+                val st = sel as? TextEl
+                fun upd() { ed.updateSelected { e -> (e as? TextEl)?.copy(font = Prefs.tFont, bold = Prefs.tBold, italic = Prefs.tItalic, shadow = Prefs.tShadow,
+                    shDist = Prefs.tShDist, shAngle = Prefs.tShAngle, shBlur = Prefs.tShBlur, shAlpha = Prefs.tShAlpha) }; refresh() }
+                chip("Schrift: " + FONT_NAMES[Prefs.tFont]) {
+                    choose("Schriftart", FONT_NAMES, Prefs.tFont, { cv, i, w, h ->
+                        val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; textSize = 20f; typeface = fontFace(i, Prefs.tBold, Prefs.tItalic) }
+                        cv.drawText("Abc 123", 4f, h / 2 + 7f, p) }) { i -> Prefs.tFont = i; upd() }
+                }
+                chip("Fett", Prefs.tBold) { Prefs.tBold = !Prefs.tBold; upd() }
+                chip("Kursiv", Prefs.tItalic) { Prefs.tItalic = !Prefs.tItalic; upd() }
+                chip(if (Prefs.tShadow) "Schatten ✓" else "Schatten", Prefs.tShadow) { Prefs.tShadow = !Prefs.tShadow; upd() }
+                if (Prefs.tShadow) chip("Schatten einstellen …") {
+                    sliders("Textschatten", listOf(Triple("Abstand", 0..40, Prefs.tShDist), Triple("Winkel", 0..359, Prefs.tShAngle), Triple("Weichheit", 0..30, Prefs.tShBlur), Triple("Deckkraft", 5..100, Prefs.tShAlpha))) { v ->
+                        Prefs.tShDist = v[0]; Prefs.tShAngle = v[1]; Prefs.tShBlur = v[2]; Prefs.tShAlpha = v[3]; upd() }
+                }
+            }
             Tool.ARROW -> {
                 val st = selLine?.style ?: Prefs.arrowStyle; val both = selLine?.both ?: Prefs.arrowBoth
                 chip("Spitze: " + ARROW_NAMES[st]) {
@@ -458,49 +494,6 @@ class MainActivity : ComponentActivity() {
     }
     private fun fx(f: (Bitmap) -> Bitmap) { try { ed.transform(f) } catch (e: Throwable) { toast("Nicht möglich: ${e.javaClass.simpleName}") } }
 
-    private fun moreMenu() {
-        fun need(a: () -> Unit): () -> Unit = { if (ed.hasImage()) a() else toast("Erst ein Bild öffnen") }
-        menuDialog("Mehr", listOf(
-            "Datei",
-            "Speichern unter …" to need { saveAs.launch("Knipser_${stamp()}.${Prefs.format}") },
-            "In Zwischenablage kopieren" to need { copyClip() },
-            "Aus Zwischenablage einfügen" to need { pasteClip() },
-            "Bilddatei einfügen …" to need { insertPicker.launch("image/*") },
-            "In anderer App öffnen" to need { openExternal() },
-            "Anpassen",
-            "Farbton / Sättigung …" to need { sliders("Farbton / Sättigung", listOf(Triple("Farbton", -180..180, 0), Triple("Sättigung", -100..100, 0), Triple("Helligkeit", -100..100, 0))) { v -> fx { Fx.matrix(it, Fx.hueSat(v[0], v[1], v[2])) } } },
-            "Farbbalance …" to need { sliders("Farbbalance", listOf(Triple("Rot", -100..100, 0), Triple("Grün", -100..100, 0), Triple("Blau", -100..100, 0))) { v -> fx { Fx.matrix(it, Fx.balance(v[0], v[1], v[2])) } } },
-            "Farben invertieren" to need { fx { Fx.matrix(it, Fx.invert) } },
-            "Schärfen" to need { fx { Fx.sharpen(it) } },
-            "Effekte",
-            "Ganzes Bild auflösen …" to need { sliders("Auflösen", listOf(Triple("Blockgröße", 2..80, 12))) { v -> fx { Fx.pixelate(it, v[0]) } } },
-            "Rahmen um das Bild …" to need { sliders("Rahmen (aktuelle Farbe)", listOf(Triple("Breite", 1..80, 6))) { v -> val c = ed.color; fx { Fx.border(it, v[0], c) } } },
-            "Schlagschatten …" to need { sliders("Schatten", listOf(Triple("Abstand", 0..40, 6), Triple("Weichheit", 1..40, 7), Triple("Deckkraft", 5..100, 50))) { v -> fx { Fx.shadow(it, v[0], v[1], v[2]) } } },
-            "Wasserzeichen …" to need { watermarkDialog() },
-            "Programm",
-            "Optionen …" to { optionsDialog() }
-        ))
-    }
-
-    /** Eigenes Menü im App-Look: Abschnittsüberschriften (String) und Einträge (Text to Aktion). */
-    private fun menuDialog(title: String, entries: List<Any>) {
-        lateinit var dlg: AlertDialog
-        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(6), dp(4), dp(6), dp(8)) }
-        entries.forEach { e ->
-            if (e is String) col.addView(TextView(this).apply { text = e.uppercase(); textSize = 12f; setTextColor(blue); letterSpacing = 0.08f; setPadding(dp(14), dp(14), dp(14), dp(4)) })
-            else {
-                @Suppress("UNCHECKED_CAST") val pr = e as Pair<String, () -> Unit>; val name = pr.first; val act = pr.second
-                col.addView(TextView(this).apply {
-                    text = name; textSize = 16f; setTextColor(Color.WHITE); setPadding(dp(14), dp(12), dp(14), dp(12))
-                    background = RippleDrawable(ColorStateList.valueOf(Color.parseColor("#33FFFFFF")), null, ColorDrawable(Color.WHITE))
-                    setOnClickListener { dlg.dismiss(); act() }
-                })
-            }
-        }
-        dlg = AlertDialog.Builder(this).setTitle(title).setView(ScrollView(this).apply { addView(col) }).create()
-        styled(dlg).show()
-    }
-
     private fun optionsDialog() {
         val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(8), dp(20), dp(4)) }
         fun sw(text: String, sub: String, on: Boolean, set: (Boolean) -> Unit) {
@@ -519,6 +512,10 @@ class MainActivity : ComponentActivity() {
             setOnClickListener { formatDialog() }
         }
         col.addView(fmt)
+        val ver = try { packageManager.getPackageInfo(packageName, 0).versionName } catch (e: Exception) { "" }
+        col.addView(TextView(this).apply {
+            text = "Knipser für Android  ·  Version $ver\nErstellt von Michael Arthen"; textSize = 12f; setTextColor(Color.parseColor("#9A9A9A")); setPadding(0, dp(18), 0, dp(6))
+        })
         styled(AlertDialog.Builder(this).setTitle("Optionen").setView(col).setPositiveButton("Fertig", null).create()).show()
     }
 
@@ -609,11 +606,6 @@ class MainActivity : ComponentActivity() {
             return true
         } catch (e: Exception) { toast("Speichern fehlgeschlagen: ${e.message}"); return false }
     }
-    private fun writeTo(uri: Uri) {
-        val out = ed.export() ?: return
-        try { contentResolver.openOutputStream(uri)?.use { encode(out, it) }; dirty = false; toast("Gespeichert") } catch (e: Exception) { toast("Speichern fehlgeschlagen: ${e.message}") }
-    }
-
     private fun shareUri(): Uri? {
         val out = ed.export() ?: return null
         val dir = File(cacheDir, "share"); dir.mkdirs(); dir.listFiles()?.forEach { it.delete() }
@@ -629,26 +621,12 @@ class MainActivity : ComponentActivity() {
             }, "Teilen"))
         } catch (e: Exception) { toast("Teilen fehlgeschlagen: ${e.message}") }
     }
-    private fun openExternal() {
-        try {
-            val uri = shareUri() ?: return
-            startActivity(Intent.createChooser(Intent(Intent.ACTION_VIEW).apply { setDataAndType(uri, mime()); addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION) }, "Öffnen mit"))
-        } catch (e: Exception) { toast("Öffnen fehlgeschlagen: ${e.message}") }
-    }
-    private fun copyClip(say: Boolean = true) {
+    private fun copyClip(say: Boolean = false) {
         try {
             val uri = shareUri() ?: return
             (getSystemService(CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newUri(contentResolver, "Knipser", uri)); if (say) toast("Bild kopiert")
         } catch (e: Exception) { toast("Kopieren fehlgeschlagen: ${e.message}") }
     }
-    private fun pasteClip() {
-        val cm = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
-        val item = cm.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)
-        val uri = item?.uri
-        if (uri == null) { toast("Kein Bild in der Zwischenablage"); return }
-        decode(uri)?.let { ed.addImage(it) }
-    }
-
     // ---- UI-Helfer ----
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
     private fun toast(t: String) = Toast.makeText(this, t, Toast.LENGTH_SHORT).show()

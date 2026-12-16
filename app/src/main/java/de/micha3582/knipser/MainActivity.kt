@@ -254,7 +254,7 @@ class MainActivity : ComponentActivity() {
             return bmp
         } catch (e: Throwable) { toast("Fehler beim Öffnen: ${e.message}"); return null }
     }
-    private fun load(uri: Uri) { decode(uri)?.let { ed.setImage(it); dirty = false; refresh() } }
+    private fun load(uri: Uri) { decode(uri)?.let { ed.setImage(it); dirty = false; lastUri = null; lastFile = null; refresh() } }
 
     // ---- Werkzeuge, Optionen, Farben ----
     private fun setTool(t: Tool) {
@@ -598,27 +598,44 @@ class MainActivity : ComponentActivity() {
         }
         save()
     }
+    /** Zuletzt gespeicherte Datei dieser Bearbeitung: wird beim erneuten Speichern überschrieben statt neu angelegt. */
+    private var lastUri: Uri? = null
+    private var lastFile: File? = null
+    private var lastFmt = ""
+
     private fun save(): Boolean {
         val out = ed.export() ?: return false
         val name = "MyMarker_${stamp()}.${Prefs.format}"
         try {
             if (Build.VERSION.SDK_INT >= 29) {
-                val cv = ContentValues().apply {
-                    put(MediaStore.Images.Media.DISPLAY_NAME, name); put(MediaStore.Images.Media.MIME_TYPE, mime())
-                    put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/MyMarker")
+                var done = false
+                val old = lastUri
+                if (old != null && lastFmt == Prefs.format) {
+                    try { contentResolver.openOutputStream(old, "wt")?.use { encode(out, it); done = true } } catch (e: Exception) { done = false }
                 }
-                val uri = contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, cv) ?: throw Exception("MediaStore")
-                contentResolver.openOutputStream(uri)?.use { encode(out, it) }
+                if (!done) {
+                    val cv = ContentValues().apply {
+                        put(MediaStore.Images.Media.DISPLAY_NAME, name); put(MediaStore.Images.Media.MIME_TYPE, mime())
+                        put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/MyMarker")
+                    }
+                    val uri = contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, cv) ?: throw Exception("MediaStore")
+                    contentResolver.openOutputStream(uri)?.use { encode(out, it) }
+                    lastUri = uri
+                }
             } else {
                 val dir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES), "MyMarker"); dir.mkdirs()
-                val f = File(dir, name); f.outputStream().use { encode(out, it) }
+                val f = lastFile?.takeIf { lastFmt == Prefs.format } ?: File(dir, name)
+                f.outputStream().use { encode(out, it) }
                 android.media.MediaScannerConnection.scanFile(this, arrayOf(f.path), null, null)
+                lastFile = f
             }
+            lastFmt = Prefs.format
             dirty = false
-            if (Prefs.clipSave) { copyClip(false); toast("Gespeichert und in der Zwischenablage") } else toast("Gespeichert: Bilder/MyMarker/$name")
+            if (Prefs.clipSave) { copyClip(false); toast("Gespeichert und in der Zwischenablage") } else toast("Gespeichert in Bilder/MyMarker")
             return true
         } catch (e: Exception) { toast("Speichern fehlgeschlagen: ${e.message}"); return false }
     }
+
     private fun shareUri(): Uri? {
         val out = ed.export() ?: return null
         val dir = File(cacheDir, "share"); dir.mkdirs(); dir.listFiles()?.forEach { it.delete() }

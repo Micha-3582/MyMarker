@@ -292,10 +292,10 @@ class MainActivity : ComponentActivity() {
             }
             Tool.LINE -> dashChip()
             Tool.DIM -> if (sel is DimEl) {
-                chip("Pfeil −") { ed.updateSelected { e -> (e as? DimEl)?.let { it.copy(head = it.head / 1.25f, mh = it.mh / 1.25f) } } }
-                chip("Pfeil +") { ed.updateSelected { e -> (e as? DimEl)?.let { it.copy(head = it.head * 1.25f, mh = it.mh * 1.25f) } } }
-                chip("Text −") { ed.updateSelected { e -> (e as? DimEl)?.let { it.copy(size = it.size / 1.25f, ms = it.ms / 1.25f) } } }
-                chip("Text +") { ed.updateSelected { e -> (e as? DimEl)?.let { it.copy(size = it.size * 1.25f, ms = it.ms * 1.25f) } } }
+                chip("Pfeil −") { Prefs.dimHead = Prefs.dimHead / 1.25f; ed.updateSelected { e -> (e as? DimEl)?.let { it.copy(head = it.head / 1.25f, mh = it.mh / 1.25f) } } }
+                chip("Pfeil +") { Prefs.dimHead = Prefs.dimHead * 1.25f; ed.updateSelected { e -> (e as? DimEl)?.let { it.copy(head = it.head * 1.25f, mh = it.mh * 1.25f) } } }
+                chip("Text −") { Prefs.dimText = Prefs.dimText / 1.25f; ed.updateSelected { e -> (e as? DimEl)?.let { it.copy(size = it.size / 1.25f, ms = it.ms / 1.25f) } } }
+                chip("Text +") { Prefs.dimText = Prefs.dimText * 1.25f; ed.updateSelected { e -> (e as? DimEl)?.let { it.copy(size = it.size * 1.25f, ms = it.ms * 1.25f) } } }
                 chip("Text ändern") { askDim(sel, false) }
             }
             Tool.RECT -> {
@@ -409,8 +409,8 @@ class MainActivity : ComponentActivity() {
             .setNegativeButton("Abbrechen", null).show()
     }
     private fun askDim(d: DimEl, isNew: Boolean) {
-        val et = EditText(this).apply { inputType = InputType.TYPE_CLASS_TEXT; setSingleLine(); setText(d.text); setSelection(text.length) }
-        AlertDialog.Builder(this).setTitle("Maßtext").setView(et)
+        val et = EditText(this).apply { inputType = InputType.TYPE_CLASS_TEXT; setSingleLine(); hint = "z. B. Ø 50 oder 120 mm"; if (!isNew) { setText(d.text); setSelection(text.length) } }
+        AlertDialog.Builder(this).setTitle("Maßtext (leer = nur Maßlinie)").setView(et)
             .setPositiveButton("OK") { _, _ -> val t = et.text.toString(); if (isNew) ed.addDim(d.copy(text = t)) else ed.editDim(d, t) }
             .setNegativeButton("Abbrechen", null).show()
     }

@@ -400,7 +400,7 @@ class EditorView(ctx: Context) : View(ctx) {
                         0 -> { if (moved && hypot(dimB.x - dimA.x, dimB.y - dimA.y) > 4f) { dimStage = 2; dimOff = 40f * dens / scale } else dimStage = 1 }
                         1 -> { if (hypot(dimB.x - dimA.x, dimB.y - dimA.y) > 4f) { dimStage = 2; dimOff = 40f * dens / scale } }
                         else -> {
-                            val d = newDim(dimA, dimB, dimOff, "${hypot(dimB.x - dimA.x, dimB.y - dimA.y).roundToInt()} px")
+                            val d = newDim(dimA, dimB, dimOff, "")
                             dimStage = 0; onDimText?.invoke(d, true)
                         }
                     }
@@ -415,7 +415,7 @@ class EditorView(ctx: Context) : View(ctx) {
     }
 
     private fun newDim(a: PointF, b: PointF, off: Float, text: String): DimEl =
-        DimEl(a, b, off, text, color, thick * unit, (10 + thick * 3.5f) * unit, (8 + thick * 2.2f) * unit)
+        DimEl(a, b, off, text, color, thick * unit, (10 + thick * 3.5f) * unit * Prefs.dimHead, (8 + thick * 2.2f) * unit * Prefs.dimText, Prefs.dimHead, Prefs.dimText)
     private fun dimPreview(): DimEl? = if (hypot(dimB.x - dimA.x, dimB.y - dimA.y) < 2f) null else newDim(dimA, dimB, if (dimStage == 2) dimOff else 0f, "")
     private fun projOff(p: PointF): Float {
         val dx = dimB.x - dimA.x; val dy = dimB.y - dimA.y; val l = max(1e-3f, hypot(dx, dy))

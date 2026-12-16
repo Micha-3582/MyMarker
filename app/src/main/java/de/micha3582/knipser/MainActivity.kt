@@ -514,7 +514,7 @@ class MainActivity : ComponentActivity() {
         col.addView(fmt)
         val ver = try { packageManager.getPackageInfo(packageName, 0).versionName } catch (e: Exception) { "" }
         col.addView(TextView(this).apply {
-            text = "Knipser für Android  ·  Version $ver\nErstellt von Michael Arthen"; textSize = 12f; setTextColor(Color.parseColor("#9A9A9A")); setPadding(0, dp(18), 0, dp(6))
+            text = "MyMarker für Android  ·  Version $ver\nErstellt von Michael Arthen"; textSize = 12f; setTextColor(Color.parseColor("#9A9A9A")); setPadding(0, dp(18), 0, dp(6))
         })
         styled(AlertDialog.Builder(this).setTitle("Optionen").setView(col).setPositiveButton("Fertig", null).create()).show()
     }
@@ -587,22 +587,22 @@ class MainActivity : ComponentActivity() {
     }
     private fun save(): Boolean {
         val out = ed.export() ?: return false
-        val name = "Knipser_${stamp()}.${Prefs.format}"
+        val name = "MyMarker_${stamp()}.${Prefs.format}"
         try {
             if (Build.VERSION.SDK_INT >= 29) {
                 val cv = ContentValues().apply {
                     put(MediaStore.Images.Media.DISPLAY_NAME, name); put(MediaStore.Images.Media.MIME_TYPE, mime())
-                    put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/Knipser")
+                    put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/MyMarker")
                 }
                 val uri = contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, cv) ?: throw Exception("MediaStore")
                 contentResolver.openOutputStream(uri)?.use { encode(out, it) }
             } else {
-                val dir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES), "Knipser"); dir.mkdirs()
+                val dir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES), "MyMarker"); dir.mkdirs()
                 val f = File(dir, name); f.outputStream().use { encode(out, it) }
                 android.media.MediaScannerConnection.scanFile(this, arrayOf(f.path), null, null)
             }
             dirty = false
-            if (Prefs.clipSave) { copyClip(false); toast("Gespeichert und in der Zwischenablage") } else toast("Gespeichert: Bilder/Knipser/$name")
+            if (Prefs.clipSave) { copyClip(false); toast("Gespeichert und in der Zwischenablage") } else toast("Gespeichert: Bilder/MyMarker/$name")
             return true
         } catch (e: Exception) { toast("Speichern fehlgeschlagen: ${e.message}"); return false }
     }
@@ -624,7 +624,7 @@ class MainActivity : ComponentActivity() {
     private fun copyClip(say: Boolean = false) {
         try {
             val uri = shareUri() ?: return
-            (getSystemService(CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newUri(contentResolver, "Knipser", uri)); if (say) toast("Bild kopiert")
+            (getSystemService(CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newUri(contentResolver, "MyMarker", uri)); if (say) toast("Bild kopiert")
         } catch (e: Exception) { toast("Kopieren fehlgeschlagen: ${e.message}") }
     }
     // ---- UI-Helfer ----

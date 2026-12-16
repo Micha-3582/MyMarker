@@ -1,10 +1,11 @@
-﻿package de.micha3582.knipser
+package de.micha3582.knipser
 
 import android.content.Context
 import android.graphics.*
 import android.view.MotionEvent
 import android.view.ScaleGestureDetector
 import android.view.View
+import android.view.ViewConfiguration
 import kotlin.math.*
 
 enum class Tool { POINTER, ARROW, LINE, RECT, PEN, MARKER, TEXT, NUMBER, PIXEL, SOFTEN, CROP, FILL, PIPETTE }
@@ -45,6 +46,7 @@ class EditorView(ctx: Context) : View(ctx) {
     private var multi = false
     private var lastFx = 0f; private var lastFy = 0f
     private var tapOnSelected = false
+    private var stylusId = -1
     private var pickBmp: Bitmap? = null; private var pickPos: PointF? = null; private var pickColor = 0
 
     private val scaler = ScaleGestureDetector(ctx, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
@@ -117,7 +119,7 @@ class EditorView(ctx: Context) : View(ctx) {
     fun addText(t: String, pos: PointF, editing: TextEl?) {
         if (t.isBlank()) return
         if (editing != null) replace(editing, editing.copy(text = t))
-        else { val n = TextEl(t, pos, color, (8 + thick * 2.2f) * unit); commit(els + n); selected = n; onSelect?.invoke() }
+        else { val n = TextEl(t, pos, color, (8 + thick * 2.2f) * unit); commit(els + n); tool = Tool.POINTER; selected = n; onSelect?.invoke() }
     }
     fun addImage(b: Bitmap) {
         val img = bmp ?: return
@@ -274,24 +276,43 @@ class EditorView(ctx: Context) : View(ctx) {
 
     override fun onTouchEvent(ev: MotionEvent): Boolean {
         val b = bmp ?: return true
-        scaler.onTouchEvent(ev)
-        if (ev.pointerCount >= 2) {
-            val fx = (ev.getX(0) + ev.getX(1)) / 2; val fy = (ev.getY(0) + ev.getY(1)) / 2
-            if (!multi) { multi = true; cur = null; dragCur = null; dragOrig = null; dragMode = 0; pickBmp = null; lasso = null; if (tool != Tool.CROP) cropRect = null }
-            else { tx += fx - lastFx; ty += fy - lastFy; invalidate() }
-            lastFx = fx; lastFy = fy
-            return true
+        // Stift: nur der Stift-Zeiger zählt (Handballen/Finger daneben werden ignoriert, kein Zoomen währenddessen)
+        var act = ev.actionMasked
+        var sx = ev.x; var sy = ev.y
+        if (act == MotionEvent.ACTION_DOWN) {
+            val tt = ev.getToolType(0)
+            stylusId = if (tt == MotionEvent.TOOL_TYPE_STYLUS || tt == MotionEvent.TOOL_TYPE_ERASER) ev.getPointerId(0) else -1
+            multi = false
         }
-        if (multi) { if (ev.actionMasked == MotionEvent.ACTION_UP || ev.actionMasked == MotionEvent.ACTION_CANCEL) multi = false; return true }
-        val p = toImg(ev.x, ev.y)
+        if (stylusId >= 0) {
+            val idx = ev.findPointerIndex(stylusId)
+            if (idx < 0) return true
+            if (act == MotionEvent.ACTION_POINTER_DOWN && ev.actionIndex != idx) return true
+            if (act == MotionEvent.ACTION_POINTER_UP) { if (ev.actionIndex != idx) return true; act = MotionEvent.ACTION_UP }
+            if (act == MotionEvent.ACTION_POINTER_DOWN) return true
+            sx = ev.getX(idx); sy = ev.getY(idx)
+            if (act == MotionEvent.ACTION_UP || act == MotionEvent.ACTION_CANCEL) { /* weiter unten */ }
+        } else {
+            scaler.onTouchEvent(ev)
+            if (ev.pointerCount >= 2) {
+                val fx = (ev.getX(0) + ev.getX(1)) / 2; val fy = (ev.getY(0) + ev.getY(1)) / 2
+                if (!multi) { multi = true; cur = null; dragCur = null; dragOrig = null; dragMode = 0; pickBmp = null; lasso = null; if (tool != Tool.CROP) cropRect = null }
+                else { tx += fx - lastFx; ty += fy - lastFy; invalidate() }
+                lastFx = fx; lastFy = fy
+                return true
+            }
+            if (multi) { if (act == MotionEvent.ACTION_UP || act == MotionEvent.ACTION_CANCEL) multi = false; return true }
+        }
+        val p = toImg(sx, sy)
+        val slop = if (stylusId >= 0) 6f * dens else max(ViewConfiguration.get(context).scaledTouchSlop.toFloat(), 8f * dens)
         val tol = 16f * dens / scale
-        when (ev.actionMasked) {
+        when (act) {
             MotionEvent.ACTION_DOWN -> {
                 dragStart = p; moved = false; dragMode = 0
                 when (tool) {
                     Tool.POINTER -> {
                         val sel = selected
-                        val h = if (sel != null) handles(sel).firstOrNull { (_, hp) -> hypot(hp.x - p.x, hp.y - p.y) <= 22f * dens / scale } else null
+                        val h = if (sel != null) handles(sel).firstOrNull { (_, hp) -> hypot(hp.x - p.x, hp.y - p.y) <= 28f * dens / scale } else null
                         if (sel != null && h != null) {
                             dragOrig = sel; dragCur = sel; dragHandle = h.first
                             dragMode = when { h.first == 4 -> 4; sel is LineEl -> 3; else -> 2 }
@@ -309,13 +330,13 @@ class EditorView(ctx: Context) : View(ctx) {
                         if (shapeOfBlur() == 2) lasso = arrayListOf(clampP(p)) else cropRect = RectF(p.x, p.y, p.x, p.y)
                     }
                     Tool.CROP -> cropRect = RectF(p.x, p.y, p.x, p.y)
-                    Tool.PIPETTE -> { pickBmp = export(); pickPos = PointF(ev.x, ev.y); updatePick(p) }
+                    Tool.PIPETTE -> { pickBmp = export(); pickPos = PointF(sx, sy); updatePick(p) }
                     else -> {}
                 }
             }
             MotionEvent.ACTION_MOVE -> {
                 val s = dragStart ?: return true
-                if (hypot(p.x - s.x, p.y - s.y) * scale > 8f) moved = true
+                if (hypot(p.x - s.x, p.y - s.y) * scale > slop) moved = true
                 when (tool) {
                     Tool.POINTER -> dragOrig?.let { o -> if (moved || dragMode >= 2) dragCur = dragged(o, s, p) }
                     Tool.PEN, Tool.MARKER -> (cur as? PenEl)?.let { cur = it.copy(pts = it.pts + clampP(p)) }
@@ -323,7 +344,7 @@ class EditorView(ctx: Context) : View(ctx) {
                     Tool.RECT -> cur = formOf(s, clampP(p))
                     Tool.PIXEL, Tool.SOFTEN -> if (lasso != null) lasso!!.add(clampP(p)) else cropRect = clipRect(normRect(s, p))
                     Tool.CROP -> cropRect = clipRect(normRect(s, p))
-                    Tool.PIPETTE -> { pickPos = PointF(ev.x, ev.y); updatePick(p) }
+                    Tool.PIPETTE -> { pickPos = PointF(sx, sy); updatePick(p) }
                     else -> {}
                 }
                 invalidate()

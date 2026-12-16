@@ -2,8 +2,7 @@ package de.micha3582.knipser
 
 import android.Manifest
 import android.app.AlertDialog
-import android.content.ContentValues
-import android.content.Intent
+import android.content.*
 import android.content.pm.PackageManager
 import android.graphics.*
 import android.graphics.drawable.GradientDrawable
@@ -13,16 +12,21 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Environment
 import android.provider.MediaStore
+import android.text.Editable
 import android.text.InputType
+import android.text.TextWatcher
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.widget.*
 import androidx.activity.ComponentActivity
+import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.FileProvider
+import androidx.core.graphics.PathParser
 import java.io.File
 import kotlin.math.max
+import kotlin.math.roundToInt
 
 class MainActivity : ComponentActivity() {
     private lateinit var ed: EditorView
@@ -30,37 +34,46 @@ class MainActivity : ComponentActivity() {
     private lateinit var btnRedo: IconButton
     private lateinit var btnDel: IconButton
     private lateinit var thickBar: SeekBar
+    private lateinit var optRow: LinearLayout
+    private lateinit var swatchRow: LinearLayout
     private val toolBtns = HashMap<Tool, IconButton>()
-    private val bg = Color.parseColor("#1B1B1B")
-    private val blue = Color.parseColor("#1E88E5")
+    private val toolThick = HashMap<Tool, Float>()
     private val swatches = ArrayList<View>()
+    private val blue = Color.parseColor("#1E88E5")
     private var pendingSave = false
     private var dirty = false
+    private var prevTool = Tool.ARROW
+    private var syncing = false
+
+    private val palette = intArrayOf(
+        Color.parseColor("#E53935"), Color.parseColor("#FB8C00"), Color.parseColor("#FDD835"), Color.parseColor("#43A047"),
+        Color.parseColor("#1E88E5"), Color.parseColor("#8E24AA"), Color.BLACK, Color.WHITE, Color.parseColor("#9E9E9E"), Color.parseColor("#37474F"))
 
     private val picker = registerForActivityResult(ActivityResultContracts.GetContent()) { uri -> if (uri != null) load(uri) }
+    private val insertPicker = registerForActivityResult(ActivityResultContracts.GetContent()) { uri -> if (uri != null) decode(uri)?.let { ed.addImage(it) } }
+    private val saveAs = registerForActivityResult(ActivityResultContracts.CreateDocument("image/*")) { uri -> if (uri != null) writeTo(uri) }
     private val permReq = registerForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
         if (ok && pendingSave) save() else if (!ok) toast("Ohne Speicher-Berechtigung kann nicht gespeichert werden")
         pendingSave = false
     }
 
-    private val colors = intArrayOf(
-        Color.parseColor("#E53935"), Color.parseColor("#FB8C00"), Color.parseColor("#FDD835"), Color.parseColor("#43A047"),
-        Color.parseColor("#1E88E5"), Color.parseColor("#8E24AA"), Color.WHITE, Color.BLACK)
-
     override fun onCreate(s: Bundle?) {
         super.onCreate(s)
+        Prefs.init(this)
         ed = EditorView(this)
         ed.onChange = { refresh() }
+        ed.onSelect = { selectionChanged() }
         ed.onTextRequest = { p, existing -> askText(p, existing) }
         ed.onCropRequest = { r -> askCrop(r) }
+        ed.onPicked = { c -> ed.color = c; ed.tool = prevTool; ed.applyStyle(); refresh() }
 
-        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(bg) }
+        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(Color.parseColor("#1B1B1B")) }
         root.setOnApplyWindowInsetsListener { v, ins ->
-            v.setPadding(0, ins.systemWindowInsetTop, 0, ins.systemWindowInsetBottom); ins
+            @Suppress("DEPRECATION") v.setPadding(0, ins.systemWindowInsetTop, 0, ins.systemWindowInsetBottom); ins
         }
 
-        // Obere Leiste: gleich breite Symbolknöpfe, passt ohne Scrollen
-        val top = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setBackgroundColor(Color.parseColor("#202020")); setPadding(dp(4), dp(2), dp(4), dp(2)) }
+        // Obere Leiste
+        val top = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setBackgroundColor(Color.parseColor("#202020")); setPadding(dp(2), dp(2), dp(2), dp(2)) }
         fun tb(b: IconButton, a: () -> Unit): IconButton { b.setOnClickListener { a() }; top.addView(b, LinearLayout.LayoutParams(0, dp(46), 1f)); return b }
         tb(IconButton(this, Ic.OPEN, null, "Bild öffnen")) { picker.launch("image/*") }
         btnUndo = tb(IconButton(this, Ic.UNDO, null, "Rückgängig")) { ed.undo() }
@@ -70,42 +83,43 @@ class MainActivity : ComponentActivity() {
         tb(IconButton(this, Ic.ZOOM, null, "Zoom 100 %")) { ed.zoom100() }
         tb(IconButton(this, Ic.SHARE, null, "Teilen")) { share() }
         tb(IconButton(this, Ic.SAVE, null, "Speichern")) { saveClicked() }
+        tb(IconButton(this, Ic.MORE, null, "Weitere Funktionen")) { moreMenu() }.apply { fillIcon = true }
         root.addView(top)
 
-        // Werkzeuge: Symbol mit kleiner Beschriftung, seitlich scrollbar
+        // Werkzeuge
         val tools = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(dp(4), dp(2), dp(4), dp(2)) }
         listOf(
             Triple("Auswahl", Tool.POINTER, Ic.POINTER), Triple("Pfeil", Tool.ARROW, Ic.ARROW), Triple("Rahmen", Tool.RECT, Ic.RECT),
-            Triple("Ellipse", Tool.ELLIPSE, Ic.ELLIPSE), Triple("Linie", Tool.LINE, Ic.LINE), Triple("Stift", Tool.PEN, Ic.PEN),
-            Triple("Marker", Tool.MARKER, Ic.MARKER), Triple("Text", Tool.TEXT, Ic.TEXT), Triple("Nummer", Tool.NUMBER, Ic.NUMBER),
-            Triple("Pixeln", Tool.PIXEL, Ic.PIXEL), Triple("Zuschnitt", Tool.CROP, Ic.CROP)
+            Triple("Linie", Tool.LINE, Ic.LINE), Triple("Stift", Tool.PEN, Ic.PEN), Triple("Marker", Tool.MARKER, Ic.MARKER),
+            Triple("Text", Tool.TEXT, Ic.TEXT), Triple("Nummer", Tool.NUMBER, Ic.NUMBER), Triple("Verpixeln", Tool.PIXEL, Ic.PIXEL),
+            Triple("Weich", Tool.SOFTEN, Ic.SOFTEN), Triple("Zuschnitt", Tool.CROP, Ic.CROP), Triple("Füllen", Tool.FILL, Ic.FILL),
+            Triple("Pipette", Tool.PIPETTE, Ic.PIPETTE)
         ).forEach { (n, t, ic) ->
             val b = IconButton(this, ic, n)
-            b.setOnClickListener { ed.tool = t; refresh() }; toolBtns[t] = b
-            tools.addView(b, LinearLayout.LayoutParams(dp(60), dp(54)))
+            b.setOnClickListener { setTool(t) }; toolBtns[t] = b
+            tools.addView(b, LinearLayout.LayoutParams(dp(62), dp(54)))
         }
         root.addView(hscroll(tools).apply { setBackgroundColor(Color.parseColor("#262626")) })
+
+        // Optionen zum Werkzeug
+        optRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dp(6), 0, dp(6), 0) }
+        root.addView(hscroll(optRow).apply { setBackgroundColor(Color.parseColor("#222222")) }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(42)))
 
         root.addView(ed, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
 
         // Untere Leiste: Farben + Stärke
         val bottom = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(Color.parseColor("#262626")); setPadding(dp(8), dp(4), dp(8), dp(4)) }
-        val cr = row()
-        colors.forEach { c ->
-            val v = View(this).apply {
-                tag = c
-                setOnClickListener { ed.color = c; ed.applyStyle(); refresh() }
-            }
-            swatches.add(v)
-            cr.addView(v, LinearLayout.LayoutParams(dp(34), dp(34)).apply { setMargins(dp(5), dp(2), dp(5), dp(2)) })
-        }
-        bottom.addView(hscroll(cr))
-        val tr = row(); tr.gravity = Gravity.CENTER_VERTICAL
+        swatchRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        bottom.addView(hscroll(swatchRow))
+        val tr = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         tr.addView(TextView(this).apply { text = "Stärke"; setTextColor(Color.LTGRAY) })
         thickBar = SeekBar(this).apply {
             max = 19; progress = 3
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                override fun onProgressChanged(sb: SeekBar, p: Int, user: Boolean) { if (user) { ed.thick = (p + 1).toFloat(); ed.applyStyle() } }
+                override fun onProgressChanged(sb: SeekBar, p: Int, user: Boolean) {
+                    if (!user || syncing) return
+                    ed.thick = (p + 1).toFloat(); if (ed.tool != Tool.POINTER) toolThick[ed.tool] = ed.thick; ed.applyStyle()
+                }
                 override fun onStartTrackingTouch(sb: SeekBar) {}
                 override fun onStopTrackingTouch(sb: SeekBar) {}
             })
@@ -114,13 +128,23 @@ class MainActivity : ComponentActivity() {
         bottom.addView(tr)
         root.addView(bottom)
         setContentView(root)
-        ed.thick = 4f
+        buildSwatches(); ed.thick = 4f
         refresh()
 
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                if (dirty && ed.hasImage()) AlertDialog.Builder(this@MainActivity).setTitle("Änderungen speichern?")
+                    .setPositiveButton("Speichern") { _, _ -> saveClicked(); finish() }
+                    .setNegativeButton("Verwerfen") { _, _ -> finish() }
+                    .setNeutralButton("Abbrechen", null).show()
+                else finish()
+            }
+        })
         if (s == null) handleIntent(intent) else dirty = s.getBoolean("dirty")
     }
 
-    override fun onNewIntent(i: Intent) { super.onNewIntent(i); handleIntent(i) }
+    override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); handleIntent(intent) }
+    override fun onSaveInstanceState(outState: Bundle) { super.onSaveInstanceState(outState); outState.putBoolean("dirty", dirty) }
 
     private fun handleIntent(i: Intent) {
         val uri: Uri? = when (i.action) {
@@ -128,10 +152,10 @@ class MainActivity : ComponentActivity() {
             Intent.ACTION_VIEW, Intent.ACTION_EDIT -> i.data
             else -> null
         }
-        if (uri != null) load(uri) else if (ed.bmp == null) picker.launch("image/*")
+        if (uri != null) load(uri) else if (!ed.hasImage()) picker.launch("image/*")
     }
 
-    private fun load(uri: Uri) {
+    private fun decode(uri: Uri): Bitmap? {
         try {
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
@@ -139,9 +163,7 @@ class MainActivity : ComponentActivity() {
             while (max(bounds.outWidth, bounds.outHeight) / sample > 4096) sample *= 2
             val opts = BitmapFactory.Options().apply { inSampleSize = sample }
             var bmp = contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, opts) } ?: throw Exception("Bild nicht lesbar")
-            val orient = contentResolver.openInputStream(uri)?.use {
-                ExifInterface(it).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
-            } ?: ExifInterface.ORIENTATION_NORMAL
+            val orient = try { contentResolver.openInputStream(uri)?.use { ExifInterface(it).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL) } } catch (e: Exception) { null } ?: ExifInterface.ORIENTATION_NORMAL
             val mx = Matrix()
             when (orient) {
                 ExifInterface.ORIENTATION_ROTATE_90 -> mx.postRotate(90f)
@@ -151,9 +173,176 @@ class MainActivity : ComponentActivity() {
                 ExifInterface.ORIENTATION_FLIP_VERTICAL -> mx.postScale(1f, -1f)
             }
             if (!mx.isIdentity) bmp = Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, mx, true)
-            if (!bmp.isMutable || bmp.config != Bitmap.Config.ARGB_8888) bmp = bmp.copy(Bitmap.Config.ARGB_8888, false)
-            ed.setImage(bmp); dirty = false
-        } catch (e: Exception) { toast("Fehler beim Öffnen: ${e.message}") }
+            if (bmp.config != Bitmap.Config.ARGB_8888) bmp = bmp.copy(Bitmap.Config.ARGB_8888, false)
+            return bmp
+        } catch (e: Throwable) { toast("Fehler beim Öffnen: ${e.message}"); return null }
+    }
+    private fun load(uri: Uri) { decode(uri)?.let { ed.setImage(it); dirty = false; refresh() } }
+
+    // ---- Werkzeuge, Optionen, Farben ----
+    private fun setTool(t: Tool) {
+        if (t == Tool.PIPETTE && ed.tool != Tool.PIPETTE) prevTool = ed.tool
+        ed.tool = t
+        if (t != Tool.POINTER && t != Tool.PIPETTE) {
+            ed.thick = toolThick[t] ?: ed.thick; syncing = true; thickBar.progress = (ed.thick.toInt() - 1).coerceIn(0, 19); syncing = false
+        }
+        refresh()
+    }
+
+    private fun selectionChanged() {
+        val s = ed.selected
+        if (s != null) {
+            s.color?.let { ed.color = it }
+            s.thick(ed.unit)?.let { t -> ed.thick = t.coerceIn(1f, 20f); syncing = true; thickBar.progress = (ed.thick.roundToInt() - 1).coerceIn(0, 19); syncing = false }
+        }
+        refresh()
+    }
+
+    private fun buildSwatches() {
+        swatchRow.removeAllViews(); swatches.clear()
+        swatchRow.addView(IconButton(this, Ic.PIPETTE, null, "Farbpipette").apply { setOnClickListener { setTool(Tool.PIPETTE) } }, LinearLayout.LayoutParams(dp(44), dp(40)))
+        (palette.toList() + Prefs.customColors).forEach { c ->
+            val v = View(this).apply { tag = c; setOnClickListener { ed.color = c; ed.applyStyle(); refresh() } }
+            swatches.add(v)
+            swatchRow.addView(v, LinearLayout.LayoutParams(dp(32), dp(32)).apply { setMargins(dp(5), dp(3), dp(5), dp(3)) })
+        }
+        swatchRow.addView(IconButton(this, "M12,5 V19 M5,12 H19", null, "Eigene Farbe wählen").apply { setOnClickListener { colorDialog() } }, LinearLayout.LayoutParams(dp(44), dp(40)))
+        refresh()
+    }
+
+    private fun chip(text: String, on: Boolean = false, click: () -> Unit) {
+        val tv = TextView(this).apply {
+            this.text = text; setTextColor(Color.WHITE); textSize = 13f; gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(12), 0, dp(12), 0); background = GradientDrawable().apply { setColor(if (on) blue else Color.parseColor("#363636")); cornerRadius = dp(16).toFloat() }
+            setOnClickListener { click() }
+        }
+        optRow.addView(tv, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(32)).apply { setMargins(dp(3), 0, dp(3), 0) })
+    }
+
+    private fun buildOptions() {
+        optRow.removeAllViews()
+        val sel = ed.selected
+        val ctx = when { sel is LineEl -> if (sel.arrow) Tool.ARROW else Tool.LINE; sel is FormEl -> Tool.RECT; sel != null -> Tool.POINTER; else -> ed.tool }
+        val selLine = sel as? LineEl; val selForm = sel as? FormEl
+        fun dashChip() {
+            val cur = selLine?.dash ?: selForm?.dash ?: Prefs.dash
+            chip("Linie: " + DASH_NAMES[cur]) {
+                choose("Linienart", DASH_NAMES, cur, { cv, i, w, h -> previewDash(cv, i, w, h) }) { i ->
+                    Prefs.dash = i
+                    ed.updateSelected { e -> when (e) { is LineEl -> e.copy(dash = i); is FormEl -> e.copy(dash = i); else -> null } }; refresh()
+                }
+            }
+        }
+        when (ctx) {
+            Tool.ARROW -> {
+                val st = selLine?.style ?: Prefs.arrowStyle; val both = selLine?.both ?: Prefs.arrowBoth
+                chip("Spitze: " + ARROW_NAMES[st]) {
+                    choose("Pfeilspitze", ARROW_NAMES, st, { cv, i, w, h -> previewArrow(cv, i, w, h) }) { i ->
+                        Prefs.arrowStyle = i; ed.updateSelected { e -> (e as? LineEl)?.copy(style = i) }; refresh()
+                    }
+                }
+                chip(if (both) "Doppelpfeil ✓" else "Doppelpfeil", both) {
+                    Prefs.arrowBoth = !both; ed.updateSelected { e -> (e as? LineEl)?.copy(both = !both) }; refresh()
+                }
+                dashChip()
+            }
+            Tool.LINE -> dashChip()
+            Tool.RECT -> {
+                val f = selForm?.form ?: Prefs.rectForm
+                chip("Form: " + FORM_NAMES[f]) {
+                    choose("Form", FORM_NAMES, f, { cv, i, w, h -> previewForm(cv, i, w, h) }) { i ->
+                        Prefs.rectForm = i; ed.updateSelected { e -> (e as? FormEl)?.copy(form = i) }; refresh()
+                    }
+                }
+                dashChip()
+            }
+            Tool.PIXEL, Tool.SOFTEN -> {
+                val px = ctx == Tool.PIXEL
+                val sh = if (px) Prefs.blurShape else Prefs.softenShape; val ed2 = if (px) Prefs.blurEdge else Prefs.softenEdge
+                val names = arrayOf("Rechteck", "Ellipse", "Freihand (Lasso)")
+                chip("Form: " + names[sh]) { choose("Form", names, sh, null) { i -> if (px) Prefs.blurShape = i else Prefs.softenShape = i; refresh() } }
+                val en = arrayOf("Harte Kante", "Weiche Kante", "Sehr weiche Kante")
+                chip(en[ed2]) { choose("Kante", en, ed2, null) { i -> if (px) Prefs.blurEdge = i else Prefs.softenEdge = i; refresh() } }
+            }
+            Tool.FILL -> {
+                val n = arrayOf("Fläche füllen", "Farbe im ganzen Bild ersetzen")
+                chip(n[Prefs.fillMode]) { choose("Füllen", n, Prefs.fillMode, null) { i -> Prefs.fillMode = i; refresh() } }
+            }
+            Tool.PIPETTE -> {
+                val vals = intArrayOf(1, 3, 5, 11, 31); val n = vals.map { if (it == 1) "1 Pixel" else "Ø $it × $it" }.toTypedArray()
+                chip("Bereich: " + n[vals.indexOf(Prefs.pickSample).coerceAtLeast(0)]) { choose("Aufnahmebereich", n, vals.indexOf(Prefs.pickSample), null) { i -> Prefs.pickSample = vals[i]; refresh() } }
+            }
+            else -> {
+                val hint = when (ctx) {
+                    Tool.POINTER -> "Antippen = auswählen · ziehen = verschieben · Ecken = Größe · Kreis = drehen"
+                    Tool.PEN, Tool.MARKER -> "Mit dem Finger zeichnen"
+                    Tool.TEXT -> "Tippen, Text eingeben"
+                    Tool.NUMBER -> "Tippen = nächste Nummer"
+                    Tool.CROP -> "Bereich aufziehen"
+                    else -> ""
+                }
+                optRow.addView(TextView(this).apply { text = hint; setTextColor(Color.parseColor("#999999")); textSize = 12f; setPadding(dp(6), 0, dp(6), 0) })
+            }
+        }
+    }
+
+    private fun choose(title: String, names: Array<String>, cur: Int, preview: ((Canvas, Int, Float, Float) -> Unit)?, pick: (Int) -> Unit) {
+        val d = resources.displayMetrics.density
+        lateinit var dlg: AlertDialog
+        val ad = object : BaseAdapter() {
+            override fun getCount() = names.size
+            override fun getItem(i: Int) = names[i]
+            override fun getItemId(i: Int) = i.toLong()
+            override fun getView(i: Int, v: View?, p: ViewGroup?): View {
+                val row = LinearLayout(this@MainActivity).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dp(16), dp(6), dp(16), dp(6)) }
+                row.addView(TextView(this@MainActivity).apply { text = if (i == cur) "✓" else ""; textSize = 16f; setTextColor(blue) }, LinearLayout.LayoutParams(dp(24), ViewGroup.LayoutParams.WRAP_CONTENT))
+                if (preview != null) row.addView(object : View(this@MainActivity) {
+                    override fun onDraw(c: Canvas) { c.scale(d, d); preview(c, i, 80f, 30f) }
+                }, LinearLayout.LayoutParams(dp(80), dp(30)).apply { rightMargin = dp(12) })
+                row.addView(TextView(this@MainActivity).apply { text = names[i]; textSize = 16f; setTextColor(Color.WHITE) })
+                row.setOnClickListener { pick(i); dlg.dismiss() }
+                return row
+            }
+        }
+        dlg = AlertDialog.Builder(this).setTitle(title).setAdapter(ad, null).create()
+        dlg.show()
+    }
+
+    private fun previewArrow(c: Canvas, i: Int, w: Float, h: Float) = LineEl(PointF(6f, h / 2), PointF(w - 6f, h / 2), Color.WHITE, 2.4f, true, i, false).draw(c, DrawCtx())
+    private fun previewDash(c: Canvas, i: Int, w: Float, h: Float) = LineEl(PointF(6f, h / 2), PointF(w - 6f, h / 2), Color.WHITE, 2.4f, false, 0, false, i).draw(c, DrawCtx())
+    private fun previewForm(c: Canvas, i: Int, w: Float, h: Float) {
+        val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; color = Color.WHITE; strokeWidth = 1.8f }
+        val path = PathParser.createPathFromPathData(FORM_ICONS[i]); val mt = Matrix(); mt.setScale(h / 24f, h / 24f); mt.postTranslate((w - h) / 2, 0f); path.transform(mt); c.drawPath(path, p)
+    }
+
+    private fun colorDialog() {
+        val hsv = FloatArray(3); Color.colorToHSV(ed.color, hsv)
+        val lay = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(10), dp(20), 0) }
+        val prev = View(this); lay.addView(prev, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(40)))
+        val hex = EditText(this).apply { inputType = InputType.TYPE_CLASS_TEXT; setSingleLine() }
+        var lock = false
+        fun upd() { val c = Color.HSVToColor(hsv); prev.setBackgroundColor(c); lock = true; hex.setText(String.format("#%06X", c and 0xFFFFFF)); lock = false }
+        fun bar(name: String, max: Int, v: Int, set: (Int) -> Unit) {
+            lay.addView(TextView(this).apply { text = name })
+            lay.addView(SeekBar(this).apply { this.max = max; progress = v; setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(s: SeekBar, p: Int, u: Boolean) { if (u) { set(p); upd() } }
+                override fun onStartTrackingTouch(s: SeekBar) {}
+                override fun onStopTrackingTouch(s: SeekBar) {} }) })
+        }
+        bar("Farbton", 360, hsv[0].toInt()) { hsv[0] = it.toFloat().coerceAtMost(359.9f) }
+        bar("Sättigung", 100, (hsv[1] * 100).toInt()) { hsv[1] = it / 100f }
+        bar("Helligkeit", 100, (hsv[2] * 100).toInt()) { hsv[2] = it / 100f }
+        lay.addView(hex)
+        hex.addTextChangedListener(object : TextWatcher {
+            override fun afterTextChanged(e: Editable?) { if (lock) return; try { val c = Color.parseColor(e.toString().trim()); Color.colorToHSV(c, hsv); prev.setBackgroundColor(c) } catch (x: Exception) {} }
+            override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {} })
+        upd()
+        AlertDialog.Builder(this).setTitle("Eigene Farbe").setView(lay).setPositiveButton("OK") { _, _ ->
+            val c = Color.HSVToColor(hsv); ed.color = c
+            Prefs.customColors = (listOf(c) + Prefs.customColors.filter { it != c }).take(8)
+            buildSwatches(); ed.applyStyle()
+        }.setNegativeButton("Abbrechen", null).show()
     }
 
     private fun refresh() {
@@ -165,9 +354,8 @@ class MainActivity : ComponentActivity() {
             v.background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(c); setStroke(dp(if (on) 3 else 1), if (on) Color.WHITE else Color.parseColor("#666666")) }
         }
         if (ed.canUndo) dirty = true
+        buildOptions()
     }
-
-    override fun onSaveInstanceState(o: Bundle) { super.onSaveInstanceState(o); o.putBoolean("dirty", dirty) }
 
     // ---- Dialoge ----
     private fun askText(p: PointF, existing: TextEl?) {
@@ -179,67 +367,183 @@ class MainActivity : ComponentActivity() {
             .setPositiveButton("OK") { _, _ -> ed.addText(et.text.toString(), p, existing) }
             .setNegativeButton("Abbrechen", null).show()
     }
-
     private fun askCrop(r: Rect) {
         AlertDialog.Builder(this).setTitle("Zuschneiden?").setMessage("${r.width()} × ${r.height()} px")
-            .setPositiveButton("Zuschneiden") { _, _ -> ed.doCrop(r); ed.tool = Tool.POINTER; refresh() }
+            .setPositiveButton("Zuschneiden") { _, _ -> ed.doCrop(r); setTool(Tool.POINTER) }
             .setNegativeButton("Abbrechen") { _, _ -> ed.clearCrop() }
             .setOnCancelListener { ed.clearCrop() }.show()
     }
 
+    private fun sliders(title: String, specs: List<Triple<String, IntRange, Int>>, ok: (IntArray) -> Unit) {
+        val lay = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(10), dp(20), 0) }
+        val vals = IntArray(specs.size) { specs[it].third }
+        specs.forEachIndexed { i, (name, range, def) ->
+            val l = TextView(this).apply { text = "$name: $def" }
+            lay.addView(l)
+            lay.addView(SeekBar(this).apply { max = range.last - range.first; progress = def - range.first
+                setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                    override fun onProgressChanged(s: SeekBar, p: Int, u: Boolean) { vals[i] = p + range.first; l.text = "$name: ${vals[i]}" }
+                    override fun onStartTrackingTouch(s: SeekBar) {}
+                    override fun onStopTrackingTouch(s: SeekBar) {} }) })
+        }
+        AlertDialog.Builder(this).setTitle(title).setView(lay).setPositiveButton("Anwenden") { _, _ -> ok(vals) }.setNegativeButton("Abbrechen", null).show()
+    }
+    private fun fx(f: (Bitmap) -> Bitmap) { try { ed.transform(f) } catch (e: Throwable) { toast("Nicht möglich: ${e.javaClass.simpleName}") } }
+
+    private fun moreMenu() {
+        if (!ed.hasImage()) { toast("Erst ein Bild öffnen"); return }
+        val items = linkedMapOf<String, () -> Unit>(
+            "Speichern unter …" to { saveAs.launch("Knipser_${stamp()}.${Prefs.format}") },
+            "Format: ${Prefs.format.uppercase()} …" to { formatDialog() },
+            "In die Zwischenablage kopieren" to { copyClip() },
+            "Aus Zwischenablage einfügen" to { pasteClip() },
+            "Bilddatei einfügen …" to { insertPicker.launch("image/*") },
+            "In anderer App öffnen" to { openExternal() },
+            "── Bild ──" to {},
+            "Größe ändern …" to { resizeDialog() },
+            "90° nach links drehen" to { fx { Fx.rotate(it, 270f) } },
+            "90° nach rechts drehen" to { fx { Fx.rotate(it, 90f) } },
+            "Horizontal spiegeln" to { fx { Fx.flip(it, true) } },
+            "Vertikal spiegeln" to { fx { Fx.flip(it, false) } },
+            "Arbeitsbereich erweitern …" to { sliders("Rand in Pixeln (aktuelle Farbe)", listOf(Triple("Rand", 1..400, 40))) { v -> val c = ed.color; fx { Fx.canvasExtend(it, v[0], c) } } },
+            "── Anpassen ──" to {},
+            "Helligkeit / Kontrast …" to { sliders("Helligkeit / Kontrast", listOf(Triple("Helligkeit", -100..100, 0), Triple("Kontrast", -100..100, 0))) { v -> fx { Fx.matrix(it, Fx.brightnessContrast(v[0], v[1])) } } },
+            "Farbton / Sättigung …" to { sliders("Farbton / Sättigung", listOf(Triple("Farbton", -180..180, 0), Triple("Sättigung", -100..100, 0), Triple("Helligkeit", -100..100, 0))) { v -> fx { Fx.matrix(it, Fx.hueSat(v[0], v[1], v[2])) } } },
+            "Farbbalance …" to { sliders("Farbbalance", listOf(Triple("Rot", -100..100, 0), Triple("Grün", -100..100, 0), Triple("Blau", -100..100, 0))) { v -> fx { Fx.matrix(it, Fx.balance(v[0], v[1], v[2])) } } },
+            "Farben invertieren" to { fx { Fx.matrix(it, Fx.invert) } },
+            "Graustufen" to { fx { Fx.matrix(it, Fx.gray) } },
+            "Schärfen" to { fx { Fx.sharpen(it) } },
+            "── Effekte ──" to {},
+            "Ganzes Bild auflösen (Pixel) …" to { sliders("Auflösen", listOf(Triple("Blockgröße", 2..80, 12))) { v -> fx { Fx.pixelate(it, v[0]) } } },
+            "Rahmen um das Bild …" to { sliders("Rahmen (aktuelle Farbe)", listOf(Triple("Breite", 1..80, 6))) { v -> val c = ed.color; fx { Fx.border(it, v[0], c) } } },
+            "Schlagschatten …" to { sliders("Schatten", listOf(Triple("Abstand", 0..40, 6), Triple("Weichheit", 1..40, 7), Triple("Deckkraft", 5..100, 50))) { v -> fx { Fx.shadow(it, v[0], v[1], v[2]) } } },
+            "Wasserzeichen …" to { watermarkDialog() },
+            "── Anordnen ──" to {},
+            "Ausgewähltes Element nach vorne" to { ed.reorder(1) },
+            "Ausgewähltes Element nach hinten" to { ed.reorder(-1) }
+        )
+        val names = items.keys.toTypedArray()
+        AlertDialog.Builder(this).setTitle("Weitere Funktionen").setItems(names) { _, i -> items[names[i]]?.invoke() }.show()
+    }
+
+    private fun resizeDialog() {
+        val b = ed.export() ?: return
+        val lay = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(10), dp(20), 0) }
+        val w = EditText(this).apply { inputType = InputType.TYPE_CLASS_NUMBER; setText(b.width.toString()); hint = "Breite" }
+        val h = EditText(this).apply { inputType = InputType.TYPE_CLASS_NUMBER; setText(b.height.toString()); hint = "Höhe" }
+        val lockBox = CheckBox(this).apply { text = "Seitenverhältnis beibehalten"; isChecked = true }
+        var busy = false
+        w.addTextChangedListener(object : TextWatcher {
+            override fun afterTextChanged(e: Editable?) { if (busy || !lockBox.isChecked) return; val v = e.toString().toIntOrNull() ?: return; busy = true; h.setText((v * b.height / b.width.toFloat()).roundToInt().toString()); busy = false }
+            override fun beforeTextChanged(s: CharSequence?, a: Int, c: Int, d: Int) {}
+            override fun onTextChanged(s: CharSequence?, a: Int, c: Int, d: Int) {} })
+        h.addTextChangedListener(object : TextWatcher {
+            override fun afterTextChanged(e: Editable?) { if (busy || !lockBox.isChecked) return; val v = e.toString().toIntOrNull() ?: return; busy = true; w.setText((v * b.width / b.height.toFloat()).roundToInt().toString()); busy = false }
+            override fun beforeTextChanged(s: CharSequence?, a: Int, c: Int, d: Int) {}
+            override fun onTextChanged(s: CharSequence?, a: Int, c: Int, d: Int) {} })
+        lay.addView(TextView(this).apply { text = "Breite (px)" }); lay.addView(w); lay.addView(TextView(this).apply { text = "Höhe (px)" }); lay.addView(h); lay.addView(lockBox)
+        AlertDialog.Builder(this).setTitle("Bildgröße").setView(lay).setPositiveButton("Anwenden") { _, _ ->
+            val nw = w.text.toString().toIntOrNull() ?: return@setPositiveButton; val nh = h.text.toString().toIntOrNull() ?: return@setPositiveButton
+            if (nw in 1..12000 && nh in 1..12000) fx { Fx.resize(it, nw, nh) } else toast("Ungültige Größe")
+        }.setNegativeButton("Abbrechen", null).show()
+    }
+
+    private fun watermarkDialog() {
+        val et = EditText(this).apply { setText("Vertraulich"); setSingleLine() }
+        AlertDialog.Builder(this).setTitle("Wasserzeichen-Text (aktuelle Farbe)").setView(et)
+            .setPositiveButton("Anwenden") { _, _ -> val t = et.text.toString(); val c = ed.color; if (t.isNotBlank()) fx { Fx.watermark(it, t, c) } }
+            .setNegativeButton("Abbrechen", null).show()
+    }
+
+    private fun formatDialog() {
+        val fm = arrayOf("jpg", "png", "webp")
+        choose("Bildformat beim Speichern", arrayOf("JPG", "PNG", "WebP"), fm.indexOf(Prefs.format), null) { i ->
+            Prefs.format = fm[i]
+            if (fm[i] != "png") sliders("Qualität", listOf(Triple("Qualität", 1..100, if (fm[i] == "jpg") Prefs.jpgQuality else Prefs.webpQuality))) { v -> if (fm[i] == "jpg") Prefs.jpgQuality = v[0] else Prefs.webpQuality = v[0] }
+            toast("Format: ${fm[i].uppercase()}")
+        }
+    }
+
     // ---- Speichern / Teilen ----
+    private fun stamp() = java.text.SimpleDateFormat("yyyy-MM-dd_HH-mm-ss", java.util.Locale.GERMANY).format(java.util.Date())
+    private fun mime() = when (Prefs.format) { "png" -> "image/png"; "webp" -> "image/webp"; else -> "image/jpeg" }
+    @Suppress("DEPRECATION")
+    private fun encode(bmp: Bitmap, out: java.io.OutputStream) {
+        when (Prefs.format) {
+            "png" -> bmp.compress(Bitmap.CompressFormat.PNG, 100, out)
+            "webp" -> Fx.onWhite(bmp).compress(if (Build.VERSION.SDK_INT >= 30) Bitmap.CompressFormat.WEBP_LOSSY else Bitmap.CompressFormat.WEBP, Prefs.webpQuality, out)
+            else -> Fx.onWhite(bmp).compress(Bitmap.CompressFormat.JPEG, Prefs.jpgQuality, out)
+        }
+    }
+
     private fun saveClicked() {
-        if (ed.bmp == null) return
+        if (!ed.hasImage()) return
         if (Build.VERSION.SDK_INT <= 28 && checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
             pendingSave = true; permReq.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE); return
         }
         save()
     }
-
     private fun save() {
         val out = ed.export() ?: return
-        val name = "Knipser_" + java.text.SimpleDateFormat("yyyyMMdd_HHmmss", java.util.Locale.GERMANY).format(java.util.Date()) + ".png"
+        val name = "Knipser_${stamp()}.${Prefs.format}"
         try {
             if (Build.VERSION.SDK_INT >= 29) {
                 val cv = ContentValues().apply {
-                    put(MediaStore.Images.Media.DISPLAY_NAME, name); put(MediaStore.Images.Media.MIME_TYPE, "image/png")
+                    put(MediaStore.Images.Media.DISPLAY_NAME, name); put(MediaStore.Images.Media.MIME_TYPE, mime())
                     put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/Knipser")
                 }
                 val uri = contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, cv) ?: throw Exception("MediaStore")
-                contentResolver.openOutputStream(uri)?.use { out.compress(Bitmap.CompressFormat.PNG, 100, it) }
+                contentResolver.openOutputStream(uri)?.use { encode(out, it) }
             } else {
                 val dir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES), "Knipser"); dir.mkdirs()
-                val f = File(dir, name); f.outputStream().use { out.compress(Bitmap.CompressFormat.PNG, 100, it) }
+                val f = File(dir, name); f.outputStream().use { encode(out, it) }
                 android.media.MediaScannerConnection.scanFile(this, arrayOf(f.path), null, null)
             }
             dirty = false; toast("Gespeichert: Bilder/Knipser/$name")
         } catch (e: Exception) { toast("Speichern fehlgeschlagen: ${e.message}") }
     }
-
-    private fun share() {
+    private fun writeTo(uri: Uri) {
         val out = ed.export() ?: return
+        try { contentResolver.openOutputStream(uri)?.use { encode(out, it) }; dirty = false; toast("Gespeichert") } catch (e: Exception) { toast("Speichern fehlgeschlagen: ${e.message}") }
+    }
+
+    private fun shareUri(): Uri? {
+        val out = ed.export() ?: return null
+        val dir = File(cacheDir, "share"); dir.mkdirs(); dir.listFiles()?.forEach { it.delete() }
+        val f = File(dir, "knipser_${System.currentTimeMillis()}.${Prefs.format}")
+        f.outputStream().use { encode(out, it) }
+        return FileProvider.getUriForFile(this, "de.micha3582.knipser.files", f)
+    }
+    private fun share() {
         try {
-            val dir = File(cacheDir, "share"); dir.mkdirs()
-            dir.listFiles()?.forEach { it.delete() }
-            val f = File(dir, "knipser_${System.currentTimeMillis()}.png")
-            f.outputStream().use { out.compress(Bitmap.CompressFormat.PNG, 100, it) }
-            val uri = FileProvider.getUriForFile(this, "de.micha3582.knipser.files", f)
+            val uri = shareUri() ?: return
             startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
-                type = "image/png"; putExtra(Intent.EXTRA_STREAM, uri); addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                type = mime(); putExtra(Intent.EXTRA_STREAM, uri); addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }, "Teilen"))
         } catch (e: Exception) { toast("Teilen fehlgeschlagen: ${e.message}") }
+    }
+    private fun openExternal() {
+        try {
+            val uri = shareUri() ?: return
+            startActivity(Intent.createChooser(Intent(Intent.ACTION_VIEW).apply { setDataAndType(uri, mime()); addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION) }, "Öffnen mit"))
+        } catch (e: Exception) { toast("Öffnen fehlgeschlagen: ${e.message}") }
+    }
+    private fun copyClip() {
+        try {
+            val uri = shareUri() ?: return
+            (getSystemService(CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newUri(contentResolver, "Knipser", uri)); toast("Bild kopiert")
+        } catch (e: Exception) { toast("Kopieren fehlgeschlagen: ${e.message}") }
+    }
+    private fun pasteClip() {
+        val cm = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+        val item = cm.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)
+        val uri = item?.uri
+        if (uri == null) { toast("Kein Bild in der Zwischenablage"); return }
+        decode(uri)?.let { ed.addImage(it) }
     }
 
     // ---- UI-Helfer ----
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
     private fun toast(t: String) = Toast.makeText(this, t, Toast.LENGTH_SHORT).show()
-    private fun row() = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(dp(4), dp(3), dp(4), dp(3)) }
     private fun hscroll(v: View) = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(v) }
-    private fun rounded(c: Int) = GradientDrawable().apply { setColor(c); cornerRadius = dp(5).toFloat() }
-    private fun btn(t: String, a: () -> Unit) = Button(this).apply {
-        text = t; isAllCaps = false; setTextColor(Color.WHITE); background = rounded(Color.parseColor("#363636"))
-        minWidth = 0; minimumWidth = dp(44); setPadding(dp(12), 0, dp(12), 0); textSize = 14f
-        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(42)).apply { setMargins(dp(2), 0, dp(2), 0) }
-        setOnClickListener { a() }
-    }
 }

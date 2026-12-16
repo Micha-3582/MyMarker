@@ -9,6 +9,10 @@ object Prefs {
     fun init(c: Context) { sp = c.getSharedPreferences("knipser", Context.MODE_PRIVATE) }
     private fun int(k: String, d: Int) = sp.getInt(k, d)
     private fun put(k: String, v: Int) = sp.edit().putInt(k, v).apply()
+    var color: Int? get() = if (sp.contains("color")) sp.getInt("color", 0) else null; set(v) { if (v != null) put("color", v) }
+    fun getThick(tool: String, d: Float) = sp.getFloat("thick_$tool", d)
+    fun setThick(tool: String, v: Float) = sp.edit().putFloat("thick_$tool", v).apply()
+    var imageBar get() = sp.getBoolean("imageBar", false); set(v) = sp.edit().putBoolean("imageBar", v).apply()
     var arrowStyle get() = int("arrowStyle", 3); set(v) = put("arrowStyle", v)
     var arrowBoth get() = sp.getBoolean("arrowBoth", false); set(v) = sp.edit().putBoolean("arrowBoth", v).apply()
     var dash get() = int("dash", 0); set(v) = put("dash", v)

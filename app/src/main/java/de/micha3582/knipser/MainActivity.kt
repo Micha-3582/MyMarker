@@ -35,6 +35,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var btnDel: IconButton
     private lateinit var thickBar: SeekBar
     private lateinit var optRow: LinearLayout
+    private lateinit var imageBar: LinearLayout
     private lateinit var swatchRow: LinearLayout
     private val toolBtns = HashMap<Tool, IconButton>()
     private val toolThick = HashMap<Tool, Float>()
@@ -67,7 +68,7 @@ class MainActivity : ComponentActivity() {
         ed.onSelect = { selectionChanged() }
         ed.onTextRequest = { p, existing -> askText(p, existing) }
         ed.onCropRequest = { r -> askCrop(r) }
-        ed.onPicked = { c -> ed.color = c; ed.tool = prevTool; ed.applyColor(); refresh() }
+        ed.onPicked = { c -> setColor(c); ed.tool = prevTool; ed.applyColor(); refresh() }
 
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(Color.parseColor("#1B1B1B")) }
         root.setOnApplyWindowInsetsListener { v, ins ->
@@ -90,6 +91,10 @@ class MainActivity : ComponentActivity() {
 
         // Werkzeuge
         val tools = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(dp(4), dp(2), dp(4), dp(2)) }
+        val imgToggle = IconButton(this, "M4,5 H20 V19 H4 Z M4,16 L9,11 L13,15 L16,12 L20,16 M15,9 A1,1 0 1 0 15,9.01", "Bild")
+        imgToggle.active = Prefs.imageBar
+        imgToggle.setOnClickListener { val on = imageBar.visibility != View.VISIBLE; imageBar.visibility = if (on) View.VISIBLE else View.GONE; Prefs.imageBar = on; imgToggle.active = on }
+        tools.addView(imgToggle, LinearLayout.LayoutParams(dp(62), dp(54)))
         listOf(
             Triple("Auswahl", Tool.POINTER, Ic.POINTER), Triple("Pfeil", Tool.ARROW, Ic.ARROW), Triple("Rahmen", Tool.RECT, Ic.RECT),
             Triple("Linie", Tool.LINE, Ic.LINE), Triple("Stift", Tool.PEN, Ic.PEN), Triple("Marker", Tool.MARKER, Ic.MARKER),
@@ -108,6 +113,23 @@ class MainActivity : ComponentActivity() {
         }
         root.addView(hscroll(tools).apply { setBackgroundColor(Color.parseColor("#262626")) })
 
+        // Einklappbare Leiste „Bild“ (Drehen, Spiegeln, Größe …)
+        imageBar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setBackgroundColor(Color.parseColor("#2A2A2A")); setPadding(dp(2), dp(2), dp(2), dp(2)); visibility = if (Prefs.imageBar) View.VISIBLE else View.GONE }
+        listOf(
+            Triple("Links", "M6,12 A7,7 0 1 1 12,19 M6,12 L3,9 M6,12 L9,9", { fx { Fx.rotate(it, 270f) } }),
+            Triple("Rechts", "M18,12 A7,7 0 1 0 12,19 M18,12 L21,9 M18,12 L15,9", { fx { Fx.rotate(it, 90f) } }),
+            Triple("Spiegeln", "M12,3 V21 M8,7 L3,12 L8,17 Z M16,7 L21,12 L16,17 Z", { fx { Fx.flip(it, true) } }),
+            Triple("Kippen", "M3,12 H21 M7,8 L12,3 L17,8 Z M7,16 L12,21 L17,16 Z", { fx { Fx.flip(it, false) } }),
+            Triple("Größe", "M5,19 L19,5 M19,5 H12 M19,5 V12 M5,19 H12 M5,19 V12", { if (ed.hasImage()) resizeDialog() }),
+            Triple("Rand", "M8,8 H16 V16 H8 Z M3,3 H21 V21 H3 Z", { canvasDialog() }),
+            Triple("Hell", "M12,4 A8,8 0 1 0 12,20 A8,8 0 1 0 12,4 Z M12,4 V20", { brightDialog() }),
+            Triple("Grau", "M4,4 H20 V20 H4 Z M12,4 V20 M4,12 H12", { fx { Fx.matrix(it, Fx.gray) } })
+        ).forEach { (n, ic, act) ->
+            val b = IconButton(this, ic, n); b.setOnClickListener { if (ed.hasImage()) act() else toast("Erst ein Bild öffnen") }
+            imageBar.addView(b, LinearLayout.LayoutParams(0, dp(52), 1f))
+        }
+        root.addView(imageBar)
+
         // Optionen zum Werkzeug
         optRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dp(6), 0, dp(6), 0) }
         root.addView(hscroll(optRow).apply { setBackgroundColor(Color.parseColor("#222222")) }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(42)))
@@ -125,7 +147,7 @@ class MainActivity : ComponentActivity() {
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(sb: SeekBar, p: Int, user: Boolean) {
                     if (!user || syncing) return
-                    ed.thick = (p + 1).toFloat(); if (ed.tool != Tool.POINTER) toolThick[ed.tool] = ed.thick; ed.applyThick()
+                    ed.thick = (p + 1).toFloat(); thickKind()?.let { k -> toolThick[k] = ed.thick; Prefs.setThick(k.name, ed.thick) }; ed.applyThick()
                 }
                 override fun onStartTrackingTouch(sb: SeekBar) {}
                 override fun onStopTrackingTouch(sb: SeekBar) {}
@@ -135,7 +157,8 @@ class MainActivity : ComponentActivity() {
         bottom.addView(tr)
         root.addView(bottom)
         setContentView(root)
-        buildSwatches(); ed.thick = 4f
+        ed.color = Prefs.color ?: ed.color; ed.thick = Prefs.getThick(ed.tool.name, 4f); syncing = true; thickBar.progress = (ed.thick.toInt() - 1).coerceIn(0, 19); syncing = false
+        buildSwatches()
         refresh()
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
@@ -191,9 +214,21 @@ class MainActivity : ComponentActivity() {
         if (t == Tool.PIPETTE && ed.tool != Tool.PIPETTE) prevTool = ed.tool
         ed.tool = t
         if (t != Tool.POINTER && t != Tool.PIPETTE) {
-            ed.thick = toolThick[t] ?: ed.thick; syncing = true; thickBar.progress = (ed.thick.toInt() - 1).coerceIn(0, 19); syncing = false
+            ed.thick = toolThick.getOrPut(t) { Prefs.getThick(t.name, 4f) }; syncing = true; thickBar.progress = (ed.thick.toInt() - 1).coerceIn(0, 19); syncing = false
         }
         refresh()
+    }
+
+    private fun setColor(c: Int) { ed.color = c; Prefs.color = c }
+
+    /** Für welche Werkzeug-Art der Stärke-Regler gerade gilt (auch für das markierte Element). */
+    private fun thickKind(): Tool? = if (ed.tool != Tool.POINTER) ed.tool.takeIf { it != Tool.PIPETTE } else when (val e = ed.selected) {
+        is LineEl -> if (e.arrow) Tool.ARROW else Tool.LINE
+        is FormEl -> Tool.RECT
+        is PenEl -> if (e.marker) Tool.MARKER else Tool.PEN
+        is TextEl -> Tool.TEXT
+        is NumberEl -> Tool.NUMBER
+        else -> null
     }
 
     private fun selectionChanged() {
@@ -209,7 +244,7 @@ class MainActivity : ComponentActivity() {
         swatchRow.removeAllViews(); swatches.clear()
         swatchRow.addView(IconButton(this, Ic.PIPETTE, null, "Farbpipette").apply { setOnClickListener { setTool(Tool.PIPETTE) } }, LinearLayout.LayoutParams(dp(44), dp(40)))
         (palette.toList() + Prefs.customColors).forEach { c ->
-            val v = View(this).apply { tag = c; setOnClickListener { ed.color = c; ed.applyColor(); refresh() } }
+            val v = View(this).apply { tag = c; setOnClickListener { setColor(c); ed.applyColor(); refresh() } }
             swatches.add(v)
             swatchRow.addView(v, LinearLayout.LayoutParams(dp(32), dp(32)).apply { setMargins(dp(5), dp(3), dp(5), dp(3)) })
         }
@@ -274,23 +309,12 @@ class MainActivity : ComponentActivity() {
             Tool.FILL -> {
                 val n = arrayOf("Fläche füllen", "Farbe im ganzen Bild ersetzen")
                 chip(n[Prefs.fillMode]) { choose("Füllen", n, Prefs.fillMode, null) { i -> Prefs.fillMode = i; refresh() } }
-                optRow.addView(TextView(this).apply { text = "Stärke-Regler = Toleranz"; setTextColor(Color.parseColor("#999999")); textSize = 12f; setPadding(dp(8), 0, dp(6), 0) })
             }
             Tool.PIPETTE -> {
                 val vals = intArrayOf(1, 3, 5, 11, 31); val n = vals.map { if (it == 1) "1 Pixel" else "Ø $it × $it" }.toTypedArray()
                 chip("Bereich: " + n[vals.indexOf(Prefs.pickSample).coerceAtLeast(0)]) { choose("Aufnahmebereich", n, vals.indexOf(Prefs.pickSample), null) { i -> Prefs.pickSample = vals[i]; refresh() } }
             }
-            else -> {
-                val hint = when (ctx) {
-                    Tool.POINTER -> "Antippen = auswählen · ziehen = verschieben · Ecken = Größe · Text/Bild: Kreis = drehen · Rahmen: neben der Ecke ziehen = drehen"
-                    Tool.PEN, Tool.MARKER -> "Mit dem Finger zeichnen"
-                    Tool.TEXT -> "Tippen, Text eingeben"
-                    Tool.NUMBER -> "Tippen = Nummer setzen (danach Auswahl; Doppeltipp aufs Werkzeug = festhalten)"
-                    Tool.CROP -> "Bereich aufziehen"
-                    else -> ""
-                }
-                optRow.addView(TextView(this).apply { text = hint; setTextColor(Color.parseColor("#999999")); textSize = 12f; setPadding(dp(6), 0, dp(6), 0) })
-            }
+            else -> {}
         }
     }
 
@@ -347,7 +371,7 @@ class MainActivity : ComponentActivity() {
             override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {} })
         upd()
         AlertDialog.Builder(this).setTitle("Eigene Farbe").setView(lay).setPositiveButton("OK") { _, _ ->
-            val c = Color.HSVToColor(hsv); ed.color = c
+            val c = Color.HSVToColor(hsv); setColor(c)
             Prefs.customColors = (listOf(c) + Prefs.customColors.filter { it != c }).take(8)
             buildSwatches(); ed.applyColor()
         }.setNegativeButton("Abbrechen", null).show()
@@ -413,9 +437,9 @@ class MainActivity : ComponentActivity() {
             "90° nach rechts drehen" to { fx { Fx.rotate(it, 90f) } },
             "Horizontal spiegeln" to { fx { Fx.flip(it, true) } },
             "Vertikal spiegeln" to { fx { Fx.flip(it, false) } },
-            "Arbeitsbereich erweitern …" to { sliders("Rand in Pixeln (aktuelle Farbe)", listOf(Triple("Rand", 1..400, 40))) { v -> val c = ed.color; fx { Fx.canvasExtend(it, v[0], c) } } },
+            "Arbeitsbereich erweitern …" to { canvasDialog() },
             "── Anpassen ──" to {},
-            "Helligkeit / Kontrast …" to { sliders("Helligkeit / Kontrast", listOf(Triple("Helligkeit", -100..100, 0), Triple("Kontrast", -100..100, 0))) { v -> fx { Fx.matrix(it, Fx.brightnessContrast(v[0], v[1])) } } },
+            "Helligkeit / Kontrast …" to { brightDialog() },
             "Farbton / Sättigung …" to { sliders("Farbton / Sättigung", listOf(Triple("Farbton", -180..180, 0), Triple("Sättigung", -100..100, 0), Triple("Helligkeit", -100..100, 0))) { v -> fx { Fx.matrix(it, Fx.hueSat(v[0], v[1], v[2])) } } },
             "Farbbalance …" to { sliders("Farbbalance", listOf(Triple("Rot", -100..100, 0), Triple("Grün", -100..100, 0), Triple("Blau", -100..100, 0))) { v -> fx { Fx.matrix(it, Fx.balance(v[0], v[1], v[2])) } } },
             "Farben invertieren" to { fx { Fx.matrix(it, Fx.invert) } },
@@ -433,6 +457,9 @@ class MainActivity : ComponentActivity() {
         val names = items.keys.toTypedArray()
         AlertDialog.Builder(this).setTitle("Weitere Funktionen").setItems(names) { _, i -> items[names[i]]?.invoke() }.show()
     }
+
+    private fun canvasDialog() { sliders("Rand in Pixeln (aktuelle Farbe)", listOf(Triple("Rand", 1..400, 40))) { v -> val c = ed.color; fx { Fx.canvasExtend(it, v[0], c) } } }
+    private fun brightDialog() { sliders("Helligkeit / Kontrast", listOf(Triple("Helligkeit", -100..100, 0), Triple("Kontrast", -100..100, 0))) { v -> fx { Fx.matrix(it, Fx.brightnessContrast(v[0], v[1])) } } }
 
     private fun resizeDialog() {
         val b = ed.export() ?: return

@@ -81,7 +81,7 @@ class EditorView(ctx: Context) : View(ctx) {
     }
     private fun fitScale(): Float { val b = bmp ?: return 1f; return min(width / b.width.toFloat(), height / b.height.toFloat()).coerceAtLeast(0.01f) }
     private fun fit() { val b = bmp ?: return; scale = fitScale(); tx = (width - b.width * scale) / 2; ty = (height - b.height * scale) / 2 }
-    override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) { if (bmp != null) fit() }
+    override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) { if (bmp == null) return; if (ow == 0 || oh == 0) fit() else { tx += (w - ow) / 2f; ty += (h - oh) / 2f } }
     fun resetView() { fit(); flash("Eingepasst · ${(scale * 100).toInt()} %") }
     fun zoom100() {
         if (bmp == null) return

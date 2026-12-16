@@ -267,6 +267,7 @@ class MainActivity : ComponentActivity() {
             Tool.FILL -> {
                 val n = arrayOf("Fläche füllen", "Farbe im ganzen Bild ersetzen")
                 chip(n[Prefs.fillMode]) { choose("Füllen", n, Prefs.fillMode, null) { i -> Prefs.fillMode = i; refresh() } }
+                optRow.addView(TextView(this).apply { text = "Stärke-Regler = Toleranz"; setTextColor(Color.parseColor("#999999")); textSize = 12f; setPadding(dp(8), 0, dp(6), 0) })
             }
             Tool.PIPETTE -> {
                 val vals = intArrayOf(1, 3, 5, 11, 31); val n = vals.map { if (it == 1) "1 Pixel" else "Ø $it × $it" }.toTypedArray()
@@ -274,7 +275,7 @@ class MainActivity : ComponentActivity() {
             }
             else -> {
                 val hint = when (ctx) {
-                    Tool.POINTER -> "Antippen = auswählen · ziehen = verschieben · Ecken = Größe · Kreis = drehen"
+                    Tool.POINTER -> "Antippen = auswählen · ziehen = verschieben · Ecken = Größe · Text/Bild: Kreis = drehen · Rahmen: neben der Ecke ziehen = drehen"
                     Tool.PEN, Tool.MARKER -> "Mit dem Finger zeichnen"
                     Tool.TEXT -> "Tippen, Text eingeben"
                     Tool.NUMBER -> "Tippen = nächste Nummer"

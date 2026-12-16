@@ -193,17 +193,14 @@ class EditorView(ctx: Context) : View(ctx) {
     private fun handles(e: Element): List<Pair<Int, PointF>> {
         val out = ArrayList<Pair<Int, PointF>>(); val off = 32f * dens / scale
         if (e is LineEl) {
-            out.add(0 to e.a); out.add(1 to e.b)
-            val mid = e.center(); val mx = (e.a.x + e.b.x) / 2; val my = (e.a.y + e.b.y) / 2
-            val dx = e.b.x - e.a.x; val dy = e.b.y - e.a.y; val l = max(1f, hypot(dx, dy))
-            out.add(4 to PointF(mx - dy / l * off, my + dx / l * off)); return out
+            out.add(0 to e.a); out.add(1 to e.b); return out
         }
         val r = e.bounds(); val c = e.center()
         if (e.canResize) {
             val corners = listOf(PointF(r.left, r.top), PointF(r.right, r.top), PointF(r.right, r.bottom), PointF(r.left, r.bottom))
             corners.forEachIndexed { i, p -> out.add(i to rotPt(p, c, e.rot)) }
         }
-        if (e !is NumberEl) out.add(4 to rotPt(PointF(r.centerX(), r.top - off), c, e.rot))
+        if (e is TextEl || e is ImageEl) out.add(4 to rotPt(PointF(r.centerX(), r.top - off), c, e.rot))
         return out
     }
     private fun drawSelection(c: Canvas, e: Element) {
@@ -303,8 +300,9 @@ class EditorView(ctx: Context) : View(ctx) {
             }
             if (multi) { if (act == MotionEvent.ACTION_UP || act == MotionEvent.ACTION_CANCEL) multi = false; return true }
         }
+        if (act == MotionEvent.ACTION_CANCEL && stylusId >= 0 && !moved && dragStart != null && (tool == Tool.TEXT || tool == Tool.NUMBER || tool == Tool.FILL || tool == Tool.POINTER)) act = MotionEvent.ACTION_UP
         val p = toImg(sx, sy)
-        val slop = if (stylusId >= 0) 6f * dens else max(ViewConfiguration.get(context).scaledTouchSlop.toFloat(), 8f * dens)
+        val slop = if (stylusId >= 0) 10f * dens else max(ViewConfiguration.get(context).scaledTouchSlop.toFloat(), 8f * dens)
         val tol = 16f * dens / scale
         when (act) {
             MotionEvent.ACTION_DOWN -> {
@@ -313,7 +311,12 @@ class EditorView(ctx: Context) : View(ctx) {
                     Tool.POINTER -> {
                         val sel = selected
                         val h = if (sel != null) handles(sel).firstOrNull { (_, hp) -> hypot(hp.x - p.x, hp.y - p.y) <= 28f * dens / scale } else null
-                        if (sel != null && h != null) {
+                        val rotZone = sel is FormEl && h == null && sel.let { f ->
+                            val r = f.bounds(); val c = f.center()
+                            listOf(PointF(r.left, r.top), PointF(r.right, r.top), PointF(r.right, r.bottom), PointF(r.left, r.bottom)).any { q ->
+                                val w = rotPt(q, c, f.rot); val d = hypot(w.x - p.x, w.y - p.y); d > 28f * dens / scale && d < 64f * dens / scale } }
+                        if (sel != null && (h != null || rotZone)) {
+                            val h = h ?: (4 to p)
                             dragOrig = sel; dragCur = sel; dragHandle = h.first
                             dragMode = when { h.first == 4 -> 4; sel is LineEl -> 3; else -> 2 }
                             tapOnSelected = false
@@ -377,7 +380,7 @@ class EditorView(ctx: Context) : View(ctx) {
                         if (r != null && r.width() > 6 && r.height() > 6) onCropRequest?.invoke(Rect(r.left.toInt(), r.top.toInt(), r.right.toInt(), r.bottom.toInt()))
                         else { cropRect = null; invalidate() }
                     }
-                    Tool.FILL -> if (!moved) { val c0 = color; val md = Prefs.fillMode; val x = s.x.toInt(); val y = s.y.toInt(); transform { Fx.fill(it, x, y, c0, md) } }
+                    Tool.FILL -> if (!moved) { val c0 = color; val md = Prefs.fillMode; val x = s.x.toInt(); val y = s.y.toInt(); val tolThick = thick; transform { Fx.fill(it, x, y, c0, md, (tolThick * 6).toInt()) } }
                     Tool.PIPETTE -> { val col = pickColor; pickBmp = null; pickPos = null; invalidate(); onPicked?.invoke(col) }
                 }
                 dragStart = null

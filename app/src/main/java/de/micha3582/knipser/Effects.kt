@@ -61,27 +61,46 @@ object Fx {
         return out
     }
 
-    /** Flächenfüllung (Modus 0: zusammenhängend, 1: Farbe im ganzen Bild ersetzen). */
-    fun fill(src: Bitmap, x: Int, y: Int, color: Int, mode: Int, tol: Int = 40): Bitmap {
+    /** Flächenfüllung wie im Windows-Knipser (Toleranz je Farbkanal), Rand um 1 px erweitert und weich verlaufend. */
+    fun fill(src: Bitmap, x: Int, y: Int, color: Int, mode: Int, tol: Int = 24): Bitmap {
         val b = argb(src).copy(Bitmap.Config.ARGB_8888, true)
         val w = b.width; val h = b.height
         if (x !in 0 until w || y !in 0 until h) return b
         val px = IntArray(w * h); b.getPixels(px, 0, w, 0, 0, w, h)
         val t = px[y * w + x]
-        fun near(v: Int): Boolean = abs((v ushr 24) - (t ushr 24)) + abs(((v shr 16) and 255) - ((t shr 16) and 255)) +
-            abs(((v shr 8) and 255) - ((t shr 8) and 255)) + abs((v and 255) - (t and 255)) <= tol
-        if (mode == 1) { for (i in px.indices) if (near(px[i])) px[i] = color }
+        if ((t and 0xFFFFFF) == (color and 0xFFFFFF)) return b
+        val tr = (t shr 16) and 255; val tg = (t shr 8) and 255; val tb = t and 255
+        fun near(v: Int) = abs(((v shr 16) and 255) - tr) <= tol && abs(((v shr 8) and 255) - tg) <= tol && abs((v and 255) - tb) <= tol
+        val mask = ByteArray(w * h)
+        if (mode == 1) { for (i in px.indices) if (near(px[i])) mask[i] = 1 }
         else {
-            val seen = BooleanArray(w * h); val stack = IntArray(w * h); var sp = 0
-            stack[sp++] = y * w + x; seen[y * w + x] = true
+            val stack = IntArray(w * h); var sp = 0
+            stack[sp++] = y * w + x; mask[y * w + x] = 1
             while (sp > 0) {
-                val i = stack[--sp]; px[i] = color
-                val cx = i % w; val cy = i / w
-                if (cx > 0 && !seen[i - 1] && near(px[i - 1])) { seen[i - 1] = true; stack[sp++] = i - 1 }
-                if (cx < w - 1 && !seen[i + 1] && near(px[i + 1])) { seen[i + 1] = true; stack[sp++] = i + 1 }
-                if (cy > 0 && !seen[i - w] && near(px[i - w])) { seen[i - w] = true; stack[sp++] = i - w }
-                if (cy < h - 1 && !seen[i + w] && near(px[i + w])) { seen[i + w] = true; stack[sp++] = i + w }
+                val i = stack[--sp]; val cx = i % w; val cy = i / w
+                if (cx > 0 && mask[i - 1].toInt() == 0 && near(px[i - 1])) { mask[i - 1] = 1; stack[sp++] = i - 1 }
+                if (cx < w - 1 && mask[i + 1].toInt() == 0 && near(px[i + 1])) { mask[i + 1] = 1; stack[sp++] = i + 1 }
+                if (cy > 0 && mask[i - w].toInt() == 0 && near(px[i - w])) { mask[i - w] = 1; stack[sp++] = i - w }
+                if (cy < h - 1 && mask[i + w].toInt() == 0 && near(px[i + w])) { mask[i + w] = 1; stack[sp++] = i + w }
             }
+        }
+        // Rand glätten: 1 px dehnen, dann 3×3 mitteln → weicher Übergang statt ausgefranster Kante
+        val dil = ByteArray(w * h)
+        for (yy in 0 until h) for (xx in 0 until w) {
+            var m = 0
+            for (dy in -1..1) { val ny = yy + dy; if (ny < 0 || ny >= h) continue
+                for (dx in -1..1) { val nx = xx + dx; if (nx in 0 until w && mask[ny * w + nx].toInt() != 0) { m = 1; break } }
+                if (m == 1) break }
+            dil[yy * w + xx] = m.toByte()
+        }
+        val cr = (color shr 16) and 255; val cg = (color shr 8) and 255; val cb = color and 255
+        for (yy in 0 until h) for (xx in 0 until w) {
+            var sum = 0
+            for (dy in -1..1) { val ny = (yy + dy).coerceIn(0, h - 1); for (dx in -1..1) sum += dil[ny * w + (xx + dx).coerceIn(0, w - 1)] }
+            if (sum == 0) continue
+            val a = sum / 9f; val i = yy * w + xx; val v = px[i]
+            val r = (((v shr 16) and 255) * (1 - a) + cr * a).toInt(); val g = (((v shr 8) and 255) * (1 - a) + cg * a).toInt(); val bl = ((v and 255) * (1 - a) + cb * a).toInt()
+            px[i] = (255 shl 24) or (r shl 16) or (g shl 8) or bl
         }
         b.setPixels(px, 0, w, 0, 0, w, h); return b
     }

@@ -26,13 +26,14 @@ import kotlin.math.max
 
 class MainActivity : ComponentActivity() {
     private lateinit var ed: EditorView
-    private lateinit var btnUndo: Button
-    private lateinit var btnRedo: Button
-    private lateinit var btnDel: Button
+    private lateinit var btnUndo: IconButton
+    private lateinit var btnRedo: IconButton
+    private lateinit var btnDel: IconButton
     private lateinit var thickBar: SeekBar
-    private val toolBtns = HashMap<Tool, Button>()
+    private val toolBtns = HashMap<Tool, IconButton>()
     private val bg = Color.parseColor("#1B1B1B")
     private val blue = Color.parseColor("#1E88E5")
+    private val swatches = ArrayList<View>()
     private var pendingSave = false
     private var dirty = false
 
@@ -58,27 +59,32 @@ class MainActivity : ComponentActivity() {
             v.setPadding(0, ins.systemWindowInsetTop, 0, ins.systemWindowInsetBottom); ins
         }
 
-        // Obere Leiste: Datei-Aktionen
-        val top = row(); top.setBackgroundColor(Color.parseColor("#202020"))
-        top.addView(btn("Öffnen") { picker.launch("image/*") })
-        btnUndo = btn("↶") { ed.undo() }; top.addView(btnUndo)
-        btnRedo = btn("↷") { ed.redo() }; top.addView(btnRedo)
-        btnDel = btn("Löschen") { ed.deleteSelected() }; top.addView(btnDel)
-        top.addView(btn("Ansicht") { ed.resetView() })
-        top.addView(btn("Teilen") { share() })
-        top.addView(btn("Speichern") { saveClicked() })
-        root.addView(hscroll(top))
+        // Obere Leiste: gleich breite Symbolknöpfe, passt ohne Scrollen
+        val top = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setBackgroundColor(Color.parseColor("#202020")); setPadding(dp(4), dp(2), dp(4), dp(2)) }
+        fun tb(b: IconButton, a: () -> Unit): IconButton { b.setOnClickListener { a() }; top.addView(b, LinearLayout.LayoutParams(0, dp(46), 1f)); return b }
+        tb(IconButton(this, Ic.OPEN, null, "Bild öffnen")) { picker.launch("image/*") }
+        btnUndo = tb(IconButton(this, Ic.UNDO, null, "Rückgängig")) { ed.undo() }
+        btnRedo = tb(IconButton(this, Ic.REDO, null, "Wiederholen")) { ed.redo() }
+        btnDel = tb(IconButton(this, Ic.TRASH, null, "Auswahl löschen")) { ed.deleteSelected() }
+        tb(IconButton(this, Ic.FIT, null, "Bild einpassen (Zoom zurücksetzen)")) { ed.resetView() }
+        tb(IconButton(this, Ic.ZOOM, null, "Zoom 100 %")) { ed.zoom100() }
+        tb(IconButton(this, Ic.SHARE, null, "Teilen")) { share() }
+        tb(IconButton(this, Ic.SAVE, null, "Speichern")) { saveClicked() }
+        root.addView(top)
 
-        // Werkzeuge
-        val tools = row(); tools.setBackgroundColor(Color.parseColor("#262626"))
+        // Werkzeuge: Symbol mit kleiner Beschriftung, seitlich scrollbar
+        val tools = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(dp(4), dp(2), dp(4), dp(2)) }
         listOf(
-            "Auswahl" to Tool.POINTER, "Pfeil" to Tool.ARROW, "Rahmen" to Tool.RECT, "Ellipse" to Tool.ELLIPSE,
-            "Linie" to Tool.LINE, "Stift" to Tool.PEN, "Marker" to Tool.MARKER, "Text" to Tool.TEXT,
-            "Nummer" to Tool.NUMBER, "Verpixeln" to Tool.PIXEL, "Zuschneiden" to Tool.CROP
-        ).forEach { (n, t) ->
-            val b = btn(n) { ed.tool = t; refresh() }; toolBtns[t] = b; tools.addView(b)
+            Triple("Auswahl", Tool.POINTER, Ic.POINTER), Triple("Pfeil", Tool.ARROW, Ic.ARROW), Triple("Rahmen", Tool.RECT, Ic.RECT),
+            Triple("Ellipse", Tool.ELLIPSE, Ic.ELLIPSE), Triple("Linie", Tool.LINE, Ic.LINE), Triple("Stift", Tool.PEN, Ic.PEN),
+            Triple("Marker", Tool.MARKER, Ic.MARKER), Triple("Text", Tool.TEXT, Ic.TEXT), Triple("Nummer", Tool.NUMBER, Ic.NUMBER),
+            Triple("Pixeln", Tool.PIXEL, Ic.PIXEL), Triple("Zuschnitt", Tool.CROP, Ic.CROP)
+        ).forEach { (n, t, ic) ->
+            val b = IconButton(this, ic, n)
+            b.setOnClickListener { ed.tool = t; refresh() }; toolBtns[t] = b
+            tools.addView(b, LinearLayout.LayoutParams(dp(60), dp(54)))
         }
-        root.addView(hscroll(tools))
+        root.addView(hscroll(tools).apply { setBackgroundColor(Color.parseColor("#262626")) })
 
         root.addView(ed, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
 
@@ -87,9 +93,10 @@ class MainActivity : ComponentActivity() {
         val cr = row()
         colors.forEach { c ->
             val v = View(this).apply {
-                background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(c); setStroke(dp(2), Color.parseColor("#888888")) }
+                tag = c
                 setOnClickListener { ed.color = c; ed.applyStyle(); refresh() }
             }
+            swatches.add(v)
             cr.addView(v, LinearLayout.LayoutParams(dp(34), dp(34)).apply { setMargins(dp(5), dp(2), dp(5), dp(2)) })
         }
         bottom.addView(hscroll(cr))
@@ -151,9 +158,12 @@ class MainActivity : ComponentActivity() {
 
     private fun refresh() {
         btnUndo.isEnabled = ed.canUndo; btnRedo.isEnabled = ed.canRedo
-        btnUndo.alpha = if (ed.canUndo) 1f else .4f; btnRedo.alpha = if (ed.canRedo) 1f else .4f
-        btnDel.isEnabled = ed.selected != null; btnDel.alpha = if (ed.selected != null) 1f else .4f
-        toolBtns.forEach { (t, b) -> b.background = rounded(if (t == ed.tool) blue else Color.parseColor("#363636")) }
+        btnDel.isEnabled = ed.selected != null
+        toolBtns.forEach { (t, b) -> b.active = t == ed.tool }
+        swatches.forEach { v ->
+            val c = v.tag as Int; val on = c == ed.color
+            v.background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(c); setStroke(dp(if (on) 3 else 1), if (on) Color.WHITE else Color.parseColor("#666666")) }
+        }
         if (ed.canUndo) dirty = true
     }
 

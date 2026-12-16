@@ -43,7 +43,7 @@ class EditorView(ctx: Context) : View(ctx) {
             val ns = (scale * d.scaleFactor).coerceIn(fitScale() * 0.5f, fitScale() * 20f)
             val f = ns / scale
             tx = d.focusX - (d.focusX - tx) * f; ty = d.focusY - (d.focusY - ty) * f; scale = ns
-            invalidate(); return true
+            flash("${(scale * 100).toInt()} %"); return true
         }
     })
     private val bg = Paint().apply { color = Color.parseColor("#121212") }
@@ -62,7 +62,18 @@ class EditorView(ctx: Context) : View(ctx) {
     private fun fitScale(): Float { val b = bmp ?: return 1f; return min(width / b.width.toFloat(), height / b.height.toFloat()).coerceAtLeast(0.01f) }
     private fun fit() { val b = bmp ?: return; scale = fitScale(); tx = (width - b.width * scale) / 2; ty = (height - b.height * scale) / 2 }
     override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) { if (bmp != null) fit() }
-    fun resetView() { fit(); invalidate() }
+    fun resetView() { fit(); flash("Eingepasst · ${(scale * 100).toInt()} %") }
+    fun zoom100() {
+        val b = bmp ?: return
+        val ns = 1f; val cx = width / 2f; val cy = height / 2f
+        val f = ns / scale; tx = cx - (cx - tx) * f; ty = cy - (cy - ty) * f; scale = ns
+        flash("100 %")
+    }
+    private var flashText: String? = null
+    private val flashPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; textSize = 14f * resources.displayMetrics.density; textAlign = Paint.Align.CENTER }
+    private val flashBg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(190, 30, 30, 30) }
+    private val flashHide = Runnable { flashText = null; invalidate() }
+    private fun flash(t: String) { flashText = t; removeCallbacks(flashHide); postDelayed(flashHide, 1500); invalidate() }
 
     // ---- Verlauf ----
     private fun commit(newEls: List<Element>, newBmp: Bitmap? = null) {
@@ -142,6 +153,11 @@ class EditorView(ctx: Context) : View(ctx) {
             cropPaint.strokeWidth = 3f / scale; c.drawRect(r, cropPaint)
         }
         c.restore()
+        flashText?.let { t ->
+            val d = resources.displayMetrics.density; val w = flashPaint.measureText(t) + 24 * d
+            c.drawRoundRect(width - w - 10 * d, 10 * d, width - 10 * d, 42 * d, 16 * d, 16 * d, flashBg)
+            c.drawText(t, width - w / 2 - 10 * d, 31 * d, flashPaint)
+        }
     }
 
     private fun toImg(x: Float, y: Float): PointF {

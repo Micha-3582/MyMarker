@@ -28,6 +28,7 @@ object Ic {
     const val NUMBER = "M12,3 A9,9 0 1 0 12,21 A9,9 0 1 0 12,3 M10,10 L12.5,8 V16"
     const val PIXEL = "M4,4 h6 v6 h-6 z M14,4 h6 v6 h-6 z M9,9 h6 v6 h-6 z M4,14 h6 v6 h-6 z M14,14 h6 v6 h-6 z"
     const val SOFTEN = "M12,3 C16,8 19,11 19,14.5 A7,7 0 0 1 5,14.5 C5,11 8,8 12,3 Z"
+    const val DIM = "M5,5 V19 M19,5 V19 M5,15 H19 M5,15 L9,13 M5,15 L9,17 M19,15 L15,13 M19,15 L15,17"
     const val CROP = "M7,3 V17 H21 M3,7 H17 V21"
     const val FILL = "M5,12 L12,5 L18,11 L11,18 Z M18,13 C19.5,15 20,16 19,17 C18,18 17,17 17,16 C17,15 17.5,14 18,13 Z"
     const val PIPETTE = "M15,4 L20,9 M13,6 L18,11 L9,20 H4 V15 Z"

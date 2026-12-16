@@ -8,7 +8,7 @@ import android.view.View
 import android.view.ViewConfiguration
 import kotlin.math.*
 
-enum class Tool { POINTER, ARROW, LINE, RECT, PEN, MARKER, TEXT, NUMBER, PIXEL, SOFTEN, CROP, FILL, PIPETTE }
+enum class Tool { POINTER, ARROW, LINE, RECT, PEN, MARKER, TEXT, NUMBER, DIM, PIXEL, SOFTEN, CROP, FILL, PIPETTE }
 
 class EditorView(ctx: Context) : View(ctx) {
     private class State(val bmp: Bitmap, val els: List<Element>)
@@ -21,7 +21,7 @@ class EditorView(ctx: Context) : View(ctx) {
     private val dctx = DrawCtx()
 
     var tool = Tool.ARROW
-        set(v) { if (v != field) sticky = false; field = v; cropRect = null; lasso = null; if (v != Tool.POINTER) select(null); invalidate(); onSelect?.invoke() }
+        set(v) { if (v != field) sticky = false; dimStage = 0; field = v; cropRect = null; lasso = null; if (v != Tool.POINTER) select(null); invalidate(); onSelect?.invoke() }
     var color = Color.parseColor("#E53935")
     var thick = 4f
     var selected: Element? = null; private set
@@ -31,6 +31,9 @@ class EditorView(ctx: Context) : View(ctx) {
     var onTextRequest: ((PointF, TextEl?) -> Unit)? = null
     var onCropRequest: ((Rect) -> Unit)? = null
     var onPicked: ((Int) -> Unit)? = null
+    var onDimText: ((DimEl, Boolean) -> Unit)? = null
+    private var dimStage = 0; private var dimDownStage = 0
+    private var dimA = PointF(); private var dimB = PointF(); private var dimOff = 0f
 
     // Ansicht
     private var scale = 1f; private var tx = 0f; private var ty = 0f
@@ -163,6 +166,7 @@ class EditorView(ctx: Context) : View(ctx) {
         c.drawBitmap(b, 0f, 0f, null)
         for (e in els) (if (preview && e === dragOrig && dragCur != null) dragCur!! else e).draw(c, dctx)
         if (preview) cur?.draw(c, dctx)
+        if (preview && dimStage > 0) dimPreview()?.let { it.draw(c, dctx) } ?: run { selPaint.pathEffect = null; c.drawCircle(dimA.x, dimA.y, 6f * dens / scale, hFill) }
     }
 
     // ---- Zeichnen ----
@@ -200,6 +204,7 @@ class EditorView(ctx: Context) : View(ctx) {
     /** Griffe in Bildkoordinaten: 0..3 Ecken bzw. 0/1 Linienenden, 4 = Drehgriff. */
     private fun handles(e: Element): List<Pair<Int, PointF>> {
         val out = ArrayList<Pair<Int, PointF>>(); val off = 32f * dens / scale
+        if (e is DimEl) { out.add(0 to e.a); out.add(1 to e.b); out.add(5 to e.offsetHandle()); return out }
         if (e is LineEl) {
             out.add(0 to e.a); out.add(1 to e.b); return out
         }
@@ -214,10 +219,10 @@ class EditorView(ctx: Context) : View(ctx) {
     private fun drawSelection(c: Canvas, e: Element) {
         selPaint.strokeWidth = 2f / scale; selPaint.pathEffect = DashPathEffect(floatArrayOf(10f / scale, 7f / scale), 0f)
         val hs = handles(e); val rr = 7f * dens / scale
-        if (e !is LineEl) {
+        if (e !is LineEl && e !is DimEl) {
             val r = RectF(e.bounds()); r.inset(-3f / scale, -3f / scale)
             c.save(); val ce = e.center(); c.rotate(e.rot, ce.x, ce.y); c.drawRect(r, selPaint); c.restore()
-        } else { c.drawLine(e.a.x, e.a.y, e.b.x, e.b.y, selPaint) }
+        } else if (e is LineEl) { c.drawLine(e.a.x, e.a.y, e.b.x, e.b.y, selPaint) }
         selPaint.pathEffect = null
         hs.forEach { (id, p) ->
             if (id == 4) {
@@ -326,7 +331,7 @@ class EditorView(ctx: Context) : View(ctx) {
                         if (sel != null && (h != null || rotZone)) {
                             val h = h ?: (4 to p)
                             dragOrig = sel; dragCur = sel; dragHandle = h.first
-                            dragMode = when { h.first == 4 -> 4; sel is LineEl -> 3; else -> 2 }
+                            dragMode = when { h.first == 4 -> 4; h.first == 5 -> 5; sel is LineEl || sel is DimEl -> 3; else -> 2 }
                             tapOnSelected = false
                         } else {
                             val hit = els.lastOrNull { it.hit(p.x, p.y, tol) }
@@ -341,6 +346,7 @@ class EditorView(ctx: Context) : View(ctx) {
                         if (shapeOfBlur() == 2) lasso = arrayListOf(clampP(p)) else cropRect = RectF(p.x, p.y, p.x, p.y)
                     }
                     Tool.CROP -> cropRect = RectF(p.x, p.y, p.x, p.y)
+                    Tool.DIM -> { dimDownStage = dimStage; when (dimStage) { 0 -> { dimA = clampP(p); dimB = dimA }; 1 -> dimB = clampP(p); else -> dimOff = projOff(p) } }
                     Tool.PIPETTE -> { pickBmp = export(); pickPos = PointF(sx, sy); updatePick(p) }
                     else -> {}
                 }
@@ -356,6 +362,7 @@ class EditorView(ctx: Context) : View(ctx) {
                     Tool.PIXEL, Tool.SOFTEN -> if (lasso != null) lasso!!.add(clampP(p)) else cropRect = clipRect(normRect(s, p))
                     Tool.CROP -> cropRect = clipRect(normRect(s, p))
                     Tool.PIPETTE -> { pickPos = PointF(sx, sy); updatePick(p) }
+                    Tool.DIM -> if (dimDownStage == 2) dimOff = projOff(p) else dimB = clampP(p)
                     else -> {}
                 }
                 invalidate()
@@ -368,6 +375,7 @@ class EditorView(ctx: Context) : View(ctx) {
                         dragOrig = null; dragCur = null
                         if (o != null && n != null && n !== o && (moved || dragMode >= 2)) replace(o, n)
                         else if (o is TextEl && !moved && tapOnSelected) onTextRequest?.invoke(o.pos, o)
+                        else if (o is DimEl && !moved && tapOnSelected) onDimText?.invoke(o, false)
                         dragMode = 0
                     }
                     Tool.PEN, Tool.MARKER -> { val c3 = cur; cur = null; if (c3 != null) finishNew(c3) }
@@ -388,6 +396,14 @@ class EditorView(ctx: Context) : View(ctx) {
                         if (r != null && r.width() > 6 && r.height() > 6) onCropRequest?.invoke(Rect(r.left.toInt(), r.top.toInt(), r.right.toInt(), r.bottom.toInt()))
                         else { cropRect = null; invalidate() }
                     }
+                    Tool.DIM -> when (dimDownStage) {
+                        0 -> { if (moved && hypot(dimB.x - dimA.x, dimB.y - dimA.y) > 4f) { dimStage = 2; dimOff = 40f * dens / scale } else dimStage = 1 }
+                        1 -> { if (hypot(dimB.x - dimA.x, dimB.y - dimA.y) > 4f) { dimStage = 2; dimOff = 40f * dens / scale } }
+                        else -> {
+                            val d = newDim(dimA, dimB, dimOff, "${hypot(dimB.x - dimA.x, dimB.y - dimA.y).roundToInt()} px")
+                            dimStage = 0; onDimText?.invoke(d, true)
+                        }
+                    }
                     Tool.FILL -> if (!moved) { val c0 = color; val md = Prefs.fillMode; val x = s.x.toInt(); val y = s.y.toInt(); val tolThick = thick; transform { Fx.fill(it, x, y, c0, md, (tolThick * 6).toInt()) }; if (!sticky) tool = Tool.POINTER }
                     Tool.PIPETTE -> { val col = pickColor; pickBmp = null; pickPos = null; invalidate(); onPicked?.invoke(col) }
                 }
@@ -397,6 +413,16 @@ class EditorView(ctx: Context) : View(ctx) {
         }
         return true
     }
+
+    private fun newDim(a: PointF, b: PointF, off: Float, text: String): DimEl =
+        DimEl(a, b, off, text, color, thick * unit, (10 + thick * 3.5f) * unit, (8 + thick * 2.2f) * unit)
+    private fun dimPreview(): DimEl? = if (hypot(dimB.x - dimA.x, dimB.y - dimA.y) < 2f) null else newDim(dimA, dimB, if (dimStage == 2) dimOff else 0f, "")
+    private fun projOff(p: PointF): Float {
+        val dx = dimB.x - dimA.x; val dy = dimB.y - dimA.y; val l = max(1e-3f, hypot(dx, dy))
+        return (p.x - (dimA.x + dimB.x) / 2) * (-dy / l) + (p.y - (dimA.y + dimB.y) / 2) * (dx / l)
+    }
+    fun addDim(d: DimEl) = finishNew(d)
+    fun editDim(old: DimEl, text: String) = replace(old, old.copy(text = text))
 
     private fun clipRect(r: RectF): RectF { val b = bmp!!; r.intersect(0f, 0f, b.width.toFloat(), b.height.toFloat()); return r }
     private fun updatePick(p: PointF) { val pb = pickBmp ?: return; pickColor = sampleAt(pb, p.x.toInt(), p.y.toInt()) or (0xFF shl 24) }
@@ -411,7 +437,8 @@ class EditorView(ctx: Context) : View(ctx) {
     /** Ergebnis des Ziehens: verschieben, Größe ändern, Endpunkt ziehen oder drehen. */
     private fun dragged(o: Element, s: PointF, p: PointF): Element = when (dragMode) {
         1 -> o.moved(p.x - s.x, p.y - s.y)
-        3 -> (o as LineEl).withEnd(dragHandle, clampP(p))
+        3 -> if (o is DimEl) o.withEnd(dragHandle, clampP(p)) else (o as LineEl).withEnd(dragHandle, clampP(p))
+        5 -> (o as DimEl).withOffset(p)
         4 -> {
             val c = o.center()
             val d = Math.toDegrees((atan2(p.y - c.y, p.x - c.x) - atan2(s.y - c.y, s.x - c.x)).toDouble()).toFloat()

@@ -48,3 +48,9 @@ Status: ✅ vorhanden · ➖ auf Android nicht sinnvoll · ⏳ offen. Alles ✅ 
 | Drucken | ➖ (über Teilen → Drucken) |
 | Auto-Speichern beim Schließen | ✅ ersetzt durch Rückfrage beim Zurück-Gehen mit ungespeicherten Änderungen |
 | Einstellungen: Speicherordner, Dateinamensmuster, Verzögerung, Mauszeiger … | ➖/⏳ (fester Ordner Bilder/Knipser, Name Knipser_Datum.ext) |
+
+## Nur auf Android (kein Gegenstück im Windows-Knipser)
+| Funktion | Status |
+|---|---|
+| Bemaßung (Start, Ende, Abstand ziehen, Maßtext; Pfeile an beiden Enden, Maßhilfslinien, Text zur Linie gedreht) | ✅ neu auf Android, im Windows-Knipser nicht vorhanden (geprüft) |
+| Einklappbare Bild-Leiste, Doppeltipp = Werkzeug festhalten, Stift-Eingabe | ✅ |

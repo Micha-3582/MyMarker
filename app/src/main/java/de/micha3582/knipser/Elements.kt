@@ -255,6 +255,70 @@ data class ImageEl(val bmp: Bitmap, val r: RectF, override val rot: Float = 0f) 
     override fun hashCode() = System.identityHashCode(this)
 }
 
+
+/** Bemaßung wie im CAD: zwei Maßhilfslinien, Maßlinie mit Pfeilen an beiden Enden, Text mittig daneben (zur Linie gedreht). */
+data class DimEl(val a: PointF, val b: PointF, val off: Float, val text: String, override val color: Int, val width: Float,
+                 val head: Float, val size: Float, val mh: Float = 1f, val ms: Float = 1f) : Element() {
+    private fun nrm(): PointF { val dx = b.x - a.x; val dy = b.y - a.y; val l = max(1e-3f, hypot(dx, dy)); return PointF(-dy / l, dx / l) }
+    private fun a2(): PointF { val n = nrm(); return PointF(a.x + n.x * off, a.y + n.y * off) }
+    private fun b2(): PointF { val n = nrm(); return PointF(b.x + n.x * off, b.y + n.y * off) }
+    private fun tp() = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = this@DimEl.color; textSize = size; textAlign = Paint.Align.CENTER }
+    private fun mid(): PointF { val p = a2(); val q = b2(); return PointF((p.x + q.x) / 2, (p.y + q.y) / 2) }
+
+    override fun draw(c: Canvas, ctx: DrawCtx) {
+        val p = ctx.paint; val n = nrm(); val sg = if (off >= 0) 1f else -1f
+        p.reset(); p.isAntiAlias = true; p.color = color; p.style = Paint.Style.STROKE; p.strokeWidth = width; p.strokeCap = Paint.Cap.BUTT
+        val a2 = a2(); val b2 = b2(); val gap = head * 0.3f; val over = head * 0.5f
+        if (abs(off) > gap) {
+            c.drawLine(a.x + n.x * sg * gap, a.y + n.y * sg * gap, a2.x + n.x * sg * over, a2.y + n.y * sg * over, p)
+            c.drawLine(b.x + n.x * sg * gap, b.y + n.y * sg * gap, b2.x + n.x * sg * over, b2.y + n.y * sg * over, p)
+        }
+        c.drawLine(a2.x, a2.y, b2.x, b2.y, p)
+        val l = hypot(b2.x - a2.x, b2.y - a2.y)
+        if (l > 1f) {
+            val ux = (b2.x - a2.x) / l; val uy = (b2.y - a2.y) / l
+            p.style = Paint.Style.FILL
+            fun arrow(tip: PointF, dx: Float, dy: Float) {   // (dx,dy): Richtung von der Spitze zur Linie hin
+                val bx = tip.x + dx * head; val by = tip.y + dy * head; val hw = head * 0.28f
+                val path = Path(); path.moveTo(tip.x, tip.y); path.lineTo(bx - dy * hw, by + dx * hw); path.lineTo(bx + dy * hw, by - dx * hw); path.close(); c.drawPath(path, p)
+            }
+            arrow(a2, ux, uy); arrow(b2, -ux, -uy)
+        }
+        if (text.isNotEmpty()) {
+            val t = tp(); val m = mid()
+            var ang = Math.toDegrees(atan2((b.y - a.y).toDouble(), (b.x - a.x).toDouble())).toFloat()
+            if (ang > 90f || ang <= -90f) ang += 180f
+            val r = Math.toRadians(ang.toDouble()); val yx = (-sin(r)).toFloat(); val yy = cos(r).toFloat()
+            val dot = (-sg * n.x) * yx + (-sg * n.y) * yy      // zur Objektseite hin
+            val fm = t.fontMetrics; val g2 = width * 1.5f + size * 0.15f
+            val base = if (dot > 0) g2 - fm.ascent else -g2 - fm.descent
+            c.save(); c.translate(m.x, m.y); c.rotate(ang); c.drawText(text, 0f, base, t); c.restore()
+        }
+    }
+    override fun bounds(): RectF {
+        val a2 = a2(); val b2 = b2(); val m = mid(); val r = tp().measureText(text) / 2 + size * 0.6f
+        val rc = RectF(min(min(a.x, b.x), min(a2.x, b2.x)), min(min(a.y, b.y), min(a2.y, b2.y)), max(max(a.x, b.x), max(a2.x, b2.x)), max(max(a.y, b.y), max(a2.y, b2.y)))
+        rc.union(m.x - r, m.y - r, m.x + r, m.y + r); return rc
+    }
+    override fun moved(dx: Float, dy: Float) = copy(a = PointF(a.x + dx, a.y + dy), b = PointF(b.x + dx, b.y + dy))
+    override fun styled(newColor: Int?, newThick: Float?, unit: Float): DimEl {
+        val c2 = newColor ?: color
+        if (newThick == null) return copy(color = c2)
+        return copy(color = c2, width = newThick * unit, head = (10 + newThick * 3.5f) * unit * mh, size = (8 + newThick * 2.2f) * unit * ms)
+    }
+    override fun thick(unit: Float) = width / unit
+    override val canResize get() = false
+    fun withEnd(i: Int, p: PointF) = if (i == 0) copy(a = p) else copy(b = p)
+    fun withOffset(p: PointF): DimEl { val n = nrm(); return copy(off = (p.x - (a.x + b.x) / 2) * n.x + (p.y - (a.y + b.y) / 2) * n.y) }
+    fun offsetHandle() = mid()
+    fun length() = hypot(b.x - a.x, b.y - a.y)
+    override fun hit(x: Float, y: Float, tol: Float): Boolean {
+        val a2 = a2(); val b2 = b2(); val t = tol + width / 2
+        if (distToSeg(x, y, a2, b2) <= t || distToSeg(x, y, a, a2) <= t || distToSeg(x, y, b, b2) <= t) return true
+        val m = mid(); return hypot(x - m.x, y - m.y) <= tp().measureText(text) / 2 + size
+    }
+}
+
 fun distToSeg(x: Float, y: Float, a: PointF, b: PointF): Float {
     val dx = b.x - a.x; val dy = b.y - a.y
     val l2 = dx * dx + dy * dy

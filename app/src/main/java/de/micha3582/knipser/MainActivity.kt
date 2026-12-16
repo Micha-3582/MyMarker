@@ -68,6 +68,7 @@ class MainActivity : ComponentActivity() {
         ed.onSelect = { selectionChanged() }
         ed.onTextRequest = { p, existing -> askText(p, existing) }
         ed.onCropRequest = { r -> askCrop(r) }
+        ed.onDimText = { d, isNew -> askDim(d, isNew) }
         ed.onPicked = { c -> setColor(c); ed.tool = prevTool; ed.applyColor(); refresh() }
 
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(Color.parseColor("#1B1B1B")) }
@@ -98,7 +99,7 @@ class MainActivity : ComponentActivity() {
         listOf(
             Triple("Auswahl", Tool.POINTER, Ic.POINTER), Triple("Pfeil", Tool.ARROW, Ic.ARROW), Triple("Rahmen", Tool.RECT, Ic.RECT),
             Triple("Linie", Tool.LINE, Ic.LINE), Triple("Stift", Tool.PEN, Ic.PEN), Triple("Marker", Tool.MARKER, Ic.MARKER),
-            Triple("Text", Tool.TEXT, Ic.TEXT), Triple("Nummer", Tool.NUMBER, Ic.NUMBER), Triple("Verpixeln", Tool.PIXEL, Ic.PIXEL),
+            Triple("Text", Tool.TEXT, Ic.TEXT), Triple("Nummer", Tool.NUMBER, Ic.NUMBER), Triple("Maß", Tool.DIM, Ic.DIM), Triple("Verpixeln", Tool.PIXEL, Ic.PIXEL),
             Triple("Weich", Tool.SOFTEN, Ic.SOFTEN), Triple("Zuschnitt", Tool.CROP, Ic.CROP), Triple("Füllen", Tool.FILL, Ic.FILL),
             Triple("Pipette", Tool.PIPETTE, Ic.PIPETTE)
         ).forEach { (n, t, ic) ->
@@ -228,6 +229,7 @@ class MainActivity : ComponentActivity() {
         is PenEl -> if (e.marker) Tool.MARKER else Tool.PEN
         is TextEl -> Tool.TEXT
         is NumberEl -> Tool.NUMBER
+        is DimEl -> Tool.DIM
         else -> null
     }
 
@@ -264,7 +266,7 @@ class MainActivity : ComponentActivity() {
     private fun buildOptions() {
         optRow.removeAllViews()
         val sel = ed.selected
-        val ctx = when { sel is LineEl -> if (sel.arrow) Tool.ARROW else Tool.LINE; sel is FormEl -> Tool.RECT; sel != null -> Tool.POINTER; else -> ed.tool }
+        val ctx = when { sel is LineEl -> if (sel.arrow) Tool.ARROW else Tool.LINE; sel is FormEl -> Tool.RECT; sel is DimEl -> Tool.DIM; sel != null -> Tool.POINTER; else -> ed.tool }
         val selLine = sel as? LineEl; val selForm = sel as? FormEl
         fun dashChip() {
             val cur = selLine?.dash ?: selForm?.dash ?: Prefs.dash
@@ -289,6 +291,13 @@ class MainActivity : ComponentActivity() {
                 dashChip()
             }
             Tool.LINE -> dashChip()
+            Tool.DIM -> if (sel is DimEl) {
+                chip("Pfeil −") { ed.updateSelected { e -> (e as? DimEl)?.let { it.copy(head = it.head / 1.25f, mh = it.mh / 1.25f) } } }
+                chip("Pfeil +") { ed.updateSelected { e -> (e as? DimEl)?.let { it.copy(head = it.head * 1.25f, mh = it.mh * 1.25f) } } }
+                chip("Text −") { ed.updateSelected { e -> (e as? DimEl)?.let { it.copy(size = it.size / 1.25f, ms = it.ms / 1.25f) } } }
+                chip("Text +") { ed.updateSelected { e -> (e as? DimEl)?.let { it.copy(size = it.size * 1.25f, ms = it.ms * 1.25f) } } }
+                chip("Text ändern") { askDim(sel, false) }
+            }
             Tool.RECT -> {
                 val f = selForm?.form ?: Prefs.rectForm
                 chip("Form: " + FORM_NAMES[f]) {
@@ -397,6 +406,12 @@ class MainActivity : ComponentActivity() {
         }
         AlertDialog.Builder(this).setTitle("Text").setView(et)
             .setPositiveButton("OK") { _, _ -> ed.addText(et.text.toString(), p, existing) }
+            .setNegativeButton("Abbrechen", null).show()
+    }
+    private fun askDim(d: DimEl, isNew: Boolean) {
+        val et = EditText(this).apply { inputType = InputType.TYPE_CLASS_TEXT; setSingleLine(); setText(d.text); setSelection(text.length) }
+        AlertDialog.Builder(this).setTitle("Maßtext").setView(et)
+            .setPositiveButton("OK") { _, _ -> val t = et.text.toString(); if (isNew) ed.addDim(d.copy(text = t)) else ed.editDim(d, t) }
             .setNegativeButton("Abbrechen", null).show()
     }
     private fun askCrop(r: Rect) {

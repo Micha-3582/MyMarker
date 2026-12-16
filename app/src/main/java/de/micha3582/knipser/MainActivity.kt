@@ -194,7 +194,7 @@ class MainActivity : ComponentActivity() {
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
-                if (Prefs.autoSave && dirty && ed.hasImage()) { saveClicked(); finish() }
+                if (Prefs.autoSave && ed.hasImage()) { if (dirty) saveClicked(); closedAt = android.os.SystemClock.elapsedRealtime(); moveTaskToBack(true) }
                 else if (dirty && ed.hasImage()) AlertDialog.Builder(this@MainActivity).setTitle("Änderungen speichern?")
                     .setPositiveButton("Speichern") { _, _ -> saveClicked(); finish() }
                     .setNegativeButton("Verwerfen") { _, _ -> finish() }
@@ -209,7 +209,18 @@ class MainActivity : ComponentActivity() {
         super.onStop()
         if (Prefs.autoSave && dirty && ed.hasImage() && !isChangingConfigurations && Build.VERSION.SDK_INT > 28) save()
     }
-    override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); handleIntent(intent) }
+    /** Zeitpunkt, an dem die App per Zurück „geschlossen“ wurde: Bearbeitung bleibt noch kurz erhalten. */
+    private var closedAt = 0L
+    private val keepMs = 30_000L
+    override fun onRestart() {
+        super.onRestart()
+        if (closedAt > 0 && android.os.SystemClock.elapsedRealtime() - closedAt > keepMs) {
+            closedAt = 0
+            startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
+            finish()
+        } else closedAt = 0
+    }
+    override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); closedAt = 0; handleIntent(intent) }
     override fun onSaveInstanceState(outState: Bundle) { super.onSaveInstanceState(outState); outState.putBoolean("dirty", dirty) }
 
     private fun handleIntent(i: Intent) {

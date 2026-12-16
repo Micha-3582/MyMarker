@@ -33,6 +33,9 @@ class MainActivity : ComponentActivity() {
     private lateinit var btnUndo: IconButton
     private lateinit var btnRedo: IconButton
     private lateinit var btnDel: IconButton
+    private lateinit var btnFront: IconButton
+    private lateinit var btnBack: IconButton
+    private var lastFitTap = 0L
     private lateinit var thickBar: SeekBar
     private lateinit var optRow: LinearLayout
     private lateinit var imageBar: LinearLayout
@@ -78,13 +81,23 @@ class MainActivity : ComponentActivity() {
 
         // Obere Leiste
         val top = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setBackgroundColor(Color.parseColor("#202020")); setPadding(dp(2), dp(2), dp(2), dp(2)) }
-        fun tb(b: IconButton, a: () -> Unit): IconButton { b.setOnClickListener { a() }; top.addView(b, LinearLayout.LayoutParams(0, dp(46), 1f)); return b }
+        fun tb(b: IconButton, a: () -> Unit): IconButton { b.iconDp = 22f; b.setOnClickListener { a() }; top.addView(b, LinearLayout.LayoutParams(0, dp(46), 1f)); return b }
         tb(IconButton(this, Ic.OPEN, null, "Bild öffnen")) { picker.launch("image/*") }
         btnUndo = tb(IconButton(this, Ic.UNDO, null, "Rückgängig")) { ed.undo() }
         btnRedo = tb(IconButton(this, Ic.REDO, null, "Wiederholen")) { ed.redo() }
         btnDel = tb(IconButton(this, Ic.TRASH, null, "Auswahl löschen")) { ed.deleteSelected() }
-        tb(IconButton(this, Ic.FIT, null, "Bild einpassen (Zoom zurücksetzen)")) { ed.resetView() }
-        tb(IconButton(this, Ic.ZOOM, null, "Zoom 100 %")) { ed.zoom100() }
+        tb(IconButton(this, Ic.FIT, null, "Bild einpassen · Doppeltipp = 100 %")) {
+            val now = android.os.SystemClock.uptimeMillis()
+            if (now - lastFitTap < 350) ed.zoom100() else ed.resetView()
+            lastFitTap = now
+        }
+        lateinit var imgToggle: IconButton
+        imgToggle = tb(IconButton(this, Ic.IMAGE, null, "Bild-Leiste (Drehen, Spiegeln, Größe …)")) {
+            val on = imageBar.visibility != View.VISIBLE; imageBar.visibility = if (on) View.VISIBLE else View.GONE; Prefs.imageBar = on; imgToggle.active = on
+        }
+        imgToggle.active = Prefs.imageBar
+        btnFront = tb(IconButton(this, Ic.FRONT, null, "Element nach vorne")) { ed.reorder(1) }
+        btnBack = tb(IconButton(this, Ic.BACK, null, "Element nach hinten")) { ed.reorder(-1) }
         tb(IconButton(this, Ic.SHARE, null, "Teilen")) { share() }
         tb(IconButton(this, Ic.SAVE, null, "Speichern")) { saveClicked() }
         tb(IconButton(this, Ic.MORE, null, "Weitere Funktionen")) { moreMenu() }.apply { fillIcon = true }
@@ -92,10 +105,6 @@ class MainActivity : ComponentActivity() {
 
         // Werkzeuge
         val tools = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(dp(4), dp(2), dp(4), dp(2)) }
-        val imgToggle = IconButton(this, "M4,5 H20 V19 H4 Z M4,16 L9,11 L13,15 L16,12 L20,16 M15,9 A1,1 0 1 0 15,9.01", "Bild")
-        imgToggle.active = Prefs.imageBar
-        imgToggle.setOnClickListener { val on = imageBar.visibility != View.VISIBLE; imageBar.visibility = if (on) View.VISIBLE else View.GONE; Prefs.imageBar = on; imgToggle.active = on }
-        tools.addView(imgToggle, LinearLayout.LayoutParams(dp(62), dp(54)))
         listOf(
             Triple("Auswahl", Tool.POINTER, Ic.POINTER), Triple("Pfeil", Tool.ARROW, Ic.ARROW), Triple("Rahmen", Tool.RECT, Ic.RECT),
             Triple("Linie", Tool.LINE, Ic.LINE), Triple("Stift", Tool.PEN, Ic.PEN), Triple("Marker", Tool.MARKER, Ic.MARKER),
@@ -388,7 +397,7 @@ class MainActivity : ComponentActivity() {
 
     private fun refresh() {
         btnUndo.isEnabled = ed.canUndo; btnRedo.isEnabled = ed.canRedo
-        btnDel.isEnabled = ed.selected != null
+        btnDel.isEnabled = ed.selected != null; btnFront.isEnabled = ed.selected != null; btnBack.isEnabled = ed.selected != null
         toolBtns.forEach { (t, b) -> b.active = t == ed.tool; b.locked = ed.sticky && t == ed.tool }
         swatches.forEach { v ->
             val c = v.tag as Int; val on = c == ed.color
@@ -465,9 +474,9 @@ class MainActivity : ComponentActivity() {
             "Rahmen um das Bild …" to { sliders("Rahmen (aktuelle Farbe)", listOf(Triple("Breite", 1..80, 6))) { v -> val c = ed.color; fx { Fx.border(it, v[0], c) } } },
             "Schlagschatten …" to { sliders("Schatten", listOf(Triple("Abstand", 0..40, 6), Triple("Weichheit", 1..40, 7), Triple("Deckkraft", 5..100, 50))) { v -> fx { Fx.shadow(it, v[0], v[1], v[2]) } } },
             "Wasserzeichen …" to { watermarkDialog() },
-            "── Anordnen ──" to {},
-            "Ausgewähltes Element nach vorne" to { ed.reorder(1) },
-            "Ausgewähltes Element nach hinten" to { ed.reorder(-1) }
+            "── Ansicht ──" to {},
+            "Zoom 100 %" to { ed.zoom100() },
+            "Bild einpassen" to { ed.resetView() }
         )
         val names = items.keys.toTypedArray()
         AlertDialog.Builder(this).setTitle("Weitere Funktionen").setItems(names) { _, i -> items[names[i]]?.invoke() }.show()

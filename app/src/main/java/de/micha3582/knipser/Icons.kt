@@ -29,6 +29,9 @@ object Ic {
     const val PIXEL = "M4,4 h6 v6 h-6 z M14,4 h6 v6 h-6 z M9,9 h6 v6 h-6 z M4,14 h6 v6 h-6 z M14,14 h6 v6 h-6 z"
     const val SOFTEN = "M12,3 C16,8 19,11 19,14.5 A7,7 0 0 1 5,14.5 C5,11 8,8 12,3 Z"
     const val DIM = "M5,5 V19 M19,5 V19 M5,15 H19 M5,15 L9,13 M5,15 L9,17 M19,15 L15,13 M19,15 L15,17"
+    const val FRONT = "M8,8 H20 V20 H8 Z M4,16 V4 H16 V8"
+    const val BACK = "M4,4 H16 V16 H4 Z M8,20 H20 V8 H16"
+    const val IMAGE = "M4,5 H20 V19 H4 Z M4,16 L9,11 L13,15 L16,12 L20,16 M15,9 A1,1 0 1 0 15,9.01"
     const val CROP = "M7,3 V17 H21 M3,7 H17 V21"
     const val FILL = "M5,12 L12,5 L18,11 L11,18 Z M18,13 C19.5,15 20,16 19,17 C18,18 17,17 17,16 C17,15 17.5,14 18,13 Z"
     const val PIPETTE = "M15,4 L20,9 M13,6 L18,11 L9,20 H4 V15 Z"
@@ -43,6 +46,7 @@ class IconButton(ctx: Context, path: String, private val label: String? = null, 
     private val tp = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER; textSize = 10f * d }
     private val bgp = Paint(Paint.ANTI_ALIAS_FLAG)
     var active = false; set(v) { field = v; invalidate() }
+    var iconDp = 24f
     var locked = false; set(v) { field = v; invalidate() }
     var fillIcon = false
     var iconColor: Int? = null
@@ -61,7 +65,7 @@ class IconButton(ctx: Context, path: String, private val label: String? = null, 
         val pad = 3 * d
         if (active) { bgp.color = Color.parseColor("#1E88E5"); c.drawRoundRect(pad, pad, w - pad, h - pad, 8 * d, 8 * d, bgp) }
         else if (isPressed) { bgp.color = Color.parseColor("#3C3C3C"); c.drawRoundRect(pad, pad, w - pad, h - pad, 8 * d, 8 * d, bgp) }
-        val isz = 24f * d
+        val isz = iconDp * d
         val top = if (label != null) (h - isz - 12 * d) / 2 + 1 * d else (h - isz) / 2
         m.reset(); m.setScale(isz / 24f, isz / 24f); m.postTranslate((w - isz) / 2, top)
         val q = Path(p); q.transform(m)

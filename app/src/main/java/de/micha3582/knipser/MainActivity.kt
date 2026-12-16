@@ -44,6 +44,8 @@ class MainActivity : ComponentActivity() {
     private var dirty = false
     private var prevTool = Tool.ARROW
     private var syncing = false
+    private var lastTapTime = 0L
+    private var lastTapTool: Tool? = null
 
     private val palette = intArrayOf(
         Color.parseColor("#E53935"), Color.parseColor("#FB8C00"), Color.parseColor("#FDD835"), Color.parseColor("#43A047"),
@@ -65,7 +67,7 @@ class MainActivity : ComponentActivity() {
         ed.onSelect = { selectionChanged() }
         ed.onTextRequest = { p, existing -> askText(p, existing) }
         ed.onCropRequest = { r -> askCrop(r) }
-        ed.onPicked = { c -> ed.color = c; ed.tool = prevTool; ed.applyStyle(); refresh() }
+        ed.onPicked = { c -> ed.color = c; ed.tool = prevTool; ed.applyColor(); refresh() }
 
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(Color.parseColor("#1B1B1B")) }
         root.setOnApplyWindowInsetsListener { v, ins ->
@@ -96,7 +98,12 @@ class MainActivity : ComponentActivity() {
             Triple("Pipette", Tool.PIPETTE, Ic.PIPETTE)
         ).forEach { (n, t, ic) ->
             val b = IconButton(this, ic, n)
-            b.setOnClickListener { setTool(t) }; toolBtns[t] = b
+            b.setOnClickListener {
+                val now = android.os.SystemClock.uptimeMillis()
+                if (t != Tool.POINTER && t == ed.tool && t == lastTapTool && now - lastTapTime < 450) { ed.sticky = !ed.sticky; toast(if (ed.sticky) "Werkzeug festgehalten (nochmal doppelt tippen = lösen)" else "Werkzeug nicht mehr festgehalten"); refresh() }
+                else setTool(t)
+                lastTapTime = now; lastTapTool = t
+            }; toolBtns[t] = b
             tools.addView(b, LinearLayout.LayoutParams(dp(62), dp(54)))
         }
         root.addView(hscroll(tools).apply { setBackgroundColor(Color.parseColor("#262626")) })
@@ -118,7 +125,7 @@ class MainActivity : ComponentActivity() {
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(sb: SeekBar, p: Int, user: Boolean) {
                     if (!user || syncing) return
-                    ed.thick = (p + 1).toFloat(); if (ed.tool != Tool.POINTER) toolThick[ed.tool] = ed.thick; ed.applyStyle()
+                    ed.thick = (p + 1).toFloat(); if (ed.tool != Tool.POINTER) toolThick[ed.tool] = ed.thick; ed.applyThick()
                 }
                 override fun onStartTrackingTouch(sb: SeekBar) {}
                 override fun onStopTrackingTouch(sb: SeekBar) {}
@@ -202,7 +209,7 @@ class MainActivity : ComponentActivity() {
         swatchRow.removeAllViews(); swatches.clear()
         swatchRow.addView(IconButton(this, Ic.PIPETTE, null, "Farbpipette").apply { setOnClickListener { setTool(Tool.PIPETTE) } }, LinearLayout.LayoutParams(dp(44), dp(40)))
         (palette.toList() + Prefs.customColors).forEach { c ->
-            val v = View(this).apply { tag = c; setOnClickListener { ed.color = c; ed.applyStyle(); refresh() } }
+            val v = View(this).apply { tag = c; setOnClickListener { ed.color = c; ed.applyColor(); refresh() } }
             swatches.add(v)
             swatchRow.addView(v, LinearLayout.LayoutParams(dp(32), dp(32)).apply { setMargins(dp(5), dp(3), dp(5), dp(3)) })
         }
@@ -278,7 +285,7 @@ class MainActivity : ComponentActivity() {
                     Tool.POINTER -> "Antippen = auswählen · ziehen = verschieben · Ecken = Größe · Text/Bild: Kreis = drehen · Rahmen: neben der Ecke ziehen = drehen"
                     Tool.PEN, Tool.MARKER -> "Mit dem Finger zeichnen"
                     Tool.TEXT -> "Tippen, Text eingeben"
-                    Tool.NUMBER -> "Tippen = nächste Nummer"
+                    Tool.NUMBER -> "Tippen = Nummer setzen (danach Auswahl; Doppeltipp aufs Werkzeug = festhalten)"
                     Tool.CROP -> "Bereich aufziehen"
                     else -> ""
                 }
@@ -342,14 +349,14 @@ class MainActivity : ComponentActivity() {
         AlertDialog.Builder(this).setTitle("Eigene Farbe").setView(lay).setPositiveButton("OK") { _, _ ->
             val c = Color.HSVToColor(hsv); ed.color = c
             Prefs.customColors = (listOf(c) + Prefs.customColors.filter { it != c }).take(8)
-            buildSwatches(); ed.applyStyle()
+            buildSwatches(); ed.applyColor()
         }.setNegativeButton("Abbrechen", null).show()
     }
 
     private fun refresh() {
         btnUndo.isEnabled = ed.canUndo; btnRedo.isEnabled = ed.canRedo
         btnDel.isEnabled = ed.selected != null
-        toolBtns.forEach { (t, b) -> b.active = t == ed.tool }
+        toolBtns.forEach { (t, b) -> b.active = t == ed.tool; b.locked = ed.sticky && t == ed.tool }
         swatches.forEach { v ->
             val c = v.tag as Int; val on = c == ed.color
             v.background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(c); setStroke(dp(if (on) 3 else 1), if (on) Color.WHITE else Color.parseColor("#666666")) }

@@ -21,7 +21,7 @@ class EditorView(ctx: Context) : View(ctx) {
     private val dctx = DrawCtx()
 
     var tool = Tool.ARROW
-        set(v) { field = v; cropRect = null; lasso = null; if (v != Tool.POINTER) select(null); invalidate() }
+        set(v) { if (v != field) sticky = false; field = v; cropRect = null; lasso = null; if (v != Tool.POINTER) select(null); invalidate(); onSelect?.invoke() }
     var color = Color.parseColor("#E53935")
     var thick = 4f
     var selected: Element? = null; private set
@@ -107,7 +107,15 @@ class EditorView(ctx: Context) : View(ctx) {
     fun select(e: Element?) { if (selected === e) return; selected = e; onSelect?.invoke(); invalidate() }
 
     /** Farbe/Stärke auf das gewählte Element anwenden. */
-    fun applyStyle() { val s = selected ?: return; val n = s.styled(color, thick, unit); if (n !== s && n != s) replace(s, n) }
+    fun applyColor() { val s = selected ?: return; val n = s.styled(color, null, unit); if (n !== s && n != s) replace(s, n) }
+    fun applyThick() { val s = selected ?: return; val n = s.styled(null, thick, unit); if (n !== s && n != s) replace(s, n) }
+    /** Neues Element ablegen: danach Auswahl mit markiertem Element (außer das Werkzeug ist festgehalten). */
+    private fun finishNew(n: Element) {
+        commit(els + n)
+        if (sticky) return
+        tool = Tool.POINTER; selected = n; onSelect?.invoke()
+    }
+    var sticky = false
     fun updateSelected(f: (Element) -> Element?) { val s = selected ?: return; val n = f(s) ?: return; if (n !== s) replace(s, n) }
     fun reorder(dir: Int) {
         val s = selected ?: return; val i = els.indexOf(s); val j = i + dir
@@ -119,7 +127,7 @@ class EditorView(ctx: Context) : View(ctx) {
     fun addText(t: String, pos: PointF, editing: TextEl?) {
         if (t.isBlank()) return
         if (editing != null) replace(editing, editing.copy(text = t))
-        else { val n = TextEl(t, pos, color, (8 + thick * 2.2f) * unit); commit(els + n); tool = Tool.POINTER; selected = n; onSelect?.invoke() }
+        else { val n = TextEl(t, pos, color, (8 + thick * 2.2f) * unit); finishNew(n) }
     }
     fun addImage(b: Bitmap) {
         val img = bmp ?: return
@@ -362,7 +370,7 @@ class EditorView(ctx: Context) : View(ctx) {
                         else if (o is TextEl && !moved && tapOnSelected) onTextRequest?.invoke(o.pos, o)
                         dragMode = 0
                     }
-                    Tool.PEN, Tool.MARKER -> { cur?.let { commit(els + it) }; cur = null }
+                    Tool.PEN, Tool.MARKER -> { val c3 = cur; cur = null; if (c3 != null) finishNew(c3) }
                     Tool.ARROW, Tool.LINE, Tool.RECT -> {
                         val c2 = cur; cur = null
                         val ok = when (c2) {
@@ -370,17 +378,17 @@ class EditorView(ctx: Context) : View(ctx) {
                             is FormEl -> c2.r.width() > 4f && c2.r.height() > 4f
                             else -> false
                         }
-                        if (c2 != null && moved && ok) { commit(els + c2); selected = null } else invalidate()
+                        if (c2 != null && moved && ok) finishNew(c2) else invalidate()
                     }
                     Tool.TEXT -> if (!moved) onTextRequest?.invoke(clampP(s), null)
-                    Tool.NUMBER -> if (!moved) { val n = NumberEl(numberNext(), clampP(s), color, (thick * 2.5f + 6) * unit); commit(els + n) }
+                    Tool.NUMBER -> if (!moved) { val n = NumberEl(numberNext(), clampP(s), color, (thick * 2.5f + 6) * unit); finishNew(n) }
                     Tool.PIXEL, Tool.SOFTEN -> finishBlur()
                     Tool.CROP -> {
                         val r = cropRect
                         if (r != null && r.width() > 6 && r.height() > 6) onCropRequest?.invoke(Rect(r.left.toInt(), r.top.toInt(), r.right.toInt(), r.bottom.toInt()))
                         else { cropRect = null; invalidate() }
                     }
-                    Tool.FILL -> if (!moved) { val c0 = color; val md = Prefs.fillMode; val x = s.x.toInt(); val y = s.y.toInt(); val tolThick = thick; transform { Fx.fill(it, x, y, c0, md, (tolThick * 6).toInt()) } }
+                    Tool.FILL -> if (!moved) { val c0 = color; val md = Prefs.fillMode; val x = s.x.toInt(); val y = s.y.toInt(); val tolThick = thick; transform { Fx.fill(it, x, y, c0, md, (tolThick * 6).toInt()) }; if (!sticky) tool = Tool.POINTER }
                     Tool.PIPETTE -> { val col = pickColor; pickBmp = null; pickPos = null; invalidate(); onPicked?.invoke(col) }
                 }
                 dragStart = null
@@ -443,6 +451,6 @@ class EditorView(ctx: Context) : View(ctx) {
         val fx = if (tool == Tool.PIXEL) Fx.pixelate(region, max(8, maxDim / 90)) else Fx.soften(region, max(6, maxDim / 110))
         val local = poly?.map { PointF(it.x - box.left, it.y - box.top) }
         val img = Fx.masked(fx, shape, local, edge, unit)
-        val n = ImageEl(img, RectF(box)); commit(els + n)
+        finishNew(ImageEl(img, RectF(box)))
     }
 }

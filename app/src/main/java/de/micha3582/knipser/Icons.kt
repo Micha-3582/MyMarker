@@ -42,6 +42,7 @@ class IconButton(ctx: Context, path: String, private val label: String? = null, 
     private val tp = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER; textSize = 10f * d }
     private val bgp = Paint(Paint.ANTI_ALIAS_FLAG)
     var active = false; set(v) { field = v; invalidate() }
+    var locked = false; set(v) { field = v; invalidate() }
     var fillIcon = false
     var iconColor: Int? = null
     private val m = Matrix()
@@ -67,6 +68,7 @@ class IconButton(ctx: Context, path: String, private val label: String? = null, 
         ip.style = if (fillIcon) Paint.Style.FILL_AND_STROKE else Paint.Style.STROKE
         ip.strokeWidth = 1.9f * d * (if (fillIcon) .5f else 1f)
         c.drawPath(q, ip)
+        if (locked) { bgp.color = Color.parseColor("#FDD835"); c.drawCircle(w - 10 * d, 10 * d, 4 * d, bgp) }
         if (label != null) { tp.color = if (active) Color.WHITE else Color.parseColor("#BBBBBB"); c.drawText(label, w / 2, h - 7 * d, tp) }
     }
     override fun setPressed(pr: Boolean) { super.setPressed(pr); invalidate() }

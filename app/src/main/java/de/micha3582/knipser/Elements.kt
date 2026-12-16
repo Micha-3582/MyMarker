@@ -55,7 +55,8 @@ sealed class Element {
     abstract fun bounds(): RectF                 // Rahmen vor einer Drehung
     open val rot: Float get() = 0f
     abstract fun moved(dx: Float, dy: Float): Element
-    open fun styled(color: Int, thick: Float, unit: Float): Element = this
+    /** Nur das ändern, was übergeben wird (null = unverändert), damit eine gezogene Größe erhalten bleibt. */
+    open fun styled(newColor: Int?, newThick: Float?, unit: Float): Element = this
     open fun resized(r: RectF): Element = this   // neuer (ungedrehter) Rahmen
     open fun rotatedBy(deg: Float): Element = this
     open val color: Int? get() = null
@@ -129,7 +130,7 @@ data class LineEl(val a: PointF, val b: PointF, override val color: Int, val wid
     }
     override fun bounds() = RectF(min(a.x, b.x), min(a.y, b.y), max(a.x, b.x), max(a.y, b.y))
     override fun moved(dx: Float, dy: Float) = copy(a = PointF(a.x + dx, a.y + dy), b = PointF(b.x + dx, b.y + dy))
-    override fun styled(color: Int, thick: Float, unit: Float) = copy(color = color, width = thick * unit)
+    override fun styled(newColor: Int?, newThick: Float?, unit: Float) = copy(color = newColor ?: color, width = newThick?.let { it * unit } ?: width)
     override fun thick(unit: Float) = width / unit
     fun withEnd(i: Int, p: PointF) = if (i == 0) copy(a = p) else copy(b = p)
     override fun rotatedBy(deg: Float): LineEl {
@@ -149,7 +150,7 @@ data class FormEl(val form: Int, val r: RectF, override val rot: Float, override
     }
     override fun bounds() = RectF(r)
     override fun moved(dx: Float, dy: Float) = copy(r = RectF(r).apply { offset(dx, dy) })
-    override fun styled(color: Int, thick: Float, unit: Float) = copy(color = color, width = thick * unit)
+    override fun styled(newColor: Int?, newThick: Float?, unit: Float) = copy(color = newColor ?: color, width = newThick?.let { it * unit } ?: width)
     override fun thick(unit: Float) = width / unit
     override fun resized(r: RectF) = copy(r = r)
     override fun rotatedBy(deg: Float) = copy(rot = (rot + deg) % 360f)
@@ -184,7 +185,7 @@ data class PenEl(val pts: List<PointF>, override val color: Int, val width: Floa
     private fun raw(): RectF { val r = RectF(pts[0].x, pts[0].y, pts[0].x, pts[0].y); pts.forEach { r.union(it.x, it.y) }; return r }
     override fun bounds(): RectF { val r = raw(); r.inset(-w() / 2, -w() / 2); return r }
     override fun moved(dx: Float, dy: Float) = copy(pts = pts.map { PointF(it.x + dx, it.y + dy) })
-    override fun styled(color: Int, thick: Float, unit: Float) = copy(color = color, width = thick * unit)
+    override fun styled(newColor: Int?, newThick: Float?, unit: Float) = copy(color = newColor ?: color, width = newThick?.let { it * unit } ?: width)
     override fun thick(unit: Float) = width / unit
     override fun resized(r: RectF): PenEl {
         val o = bounds(); val ow = max(1f, o.width()); val oh = max(1f, o.height())
@@ -213,7 +214,7 @@ data class TextEl(val text: String, val pos: PointF, override val color: Int, va
         return RectF(pos.x, pos.y, pos.x + max(4f, ls.maxOfOrNull { p.measureText(it) } ?: 0f), pos.y + ls.size * (fm.descent - fm.ascent))
     }
     override fun moved(dx: Float, dy: Float) = copy(pos = PointF(pos.x + dx, pos.y + dy))
-    override fun styled(color: Int, thick: Float, unit: Float) = copy(color = color, size = (8 + thick * 2.2f) * unit)
+    override fun styled(newColor: Int?, newThick: Float?, unit: Float) = copy(color = newColor ?: color, size = newThick?.let { (8 + it * 2.2f) * unit } ?: size)
     override fun thick(unit: Float) = (size / unit - 8) / 2.2f
     override fun resized(r: RectF): TextEl {
         val o = bounds(); val f = if (o.height() > 0) r.height() / o.height() else 1f
@@ -235,7 +236,7 @@ data class NumberEl(val n: Int, val c: PointF, override val color: Int, val r: F
     }
     override fun bounds() = RectF(c.x - r, c.y - r, c.x + r, c.y + r)
     override fun moved(dx: Float, dy: Float) = copy(c = PointF(c.x + dx, c.y + dy))
-    override fun styled(color: Int, thick: Float, unit: Float) = copy(color = color, r = (thick * 2.5f + 6) * unit)
+    override fun styled(newColor: Int?, newThick: Float?, unit: Float) = copy(color = newColor ?: color, r = newThick?.let { (it * 2.5f + 6) * unit } ?: r)
     override fun thick(unit: Float) = (r / unit - 6) / 2.5f
     override fun resized(r: RectF) = copy(c = PointF(r.centerX(), r.centerY()), r = max(6f, max(r.width(), r.height()) / 2))
 }

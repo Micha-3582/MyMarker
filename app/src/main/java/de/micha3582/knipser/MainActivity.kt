@@ -117,6 +117,7 @@ class MainActivity : ComponentActivity() {
             Triple("Pipette", Tool.PIPETTE, Ic.PIPETTE)
         ).forEach { (n, t, ic) ->
             val b = IconButton(this, ic, n)
+            if (t == Tool.ARROW) b.fillIcon = true
             b.setOnClickListener {
                 val now = android.os.SystemClock.uptimeMillis()
                 if (t != Tool.POINTER && t == ed.tool && t == lastTapTool && now - lastTapTime < 450) { ed.sticky = !ed.sticky; toast(if (ed.sticky) "Werkzeug festgehalten (nochmal doppelt tippen = lösen)" else "Werkzeug nicht mehr festgehalten"); refresh() }
@@ -338,8 +339,9 @@ class MainActivity : ComponentActivity() {
             Tool.ARROW -> {
                 val st = selLine?.style ?: Prefs.arrowStyle; val both = selLine?.both ?: Prefs.arrowBoth
                 chip("Spitze: " + ARROW_NAMES[st]) {
-                    choose("Pfeilspitze", ARROW_NAMES, st, { cv, i, w, h -> previewArrow(cv, i, w, h) }) { i ->
-                        Prefs.arrowStyle = i; ed.updateSelected { e -> (e as? LineEl)?.copy(style = i) }; refresh()
+                    val ord = intArrayOf(3, 0, 1, 2, 4)   // Anzeige-Reihenfolge: Modern zuerst
+                    choose("Pfeilspitze", Array(ord.size) { ARROW_NAMES[ord[it]] }, ord.indexOf(st), { cv, i, w, h -> previewArrow(cv, ord[i], w, h) }) { k ->
+                        val i = ord[k]; Prefs.arrowStyle = i; ed.updateSelected { e -> (e as? LineEl)?.copy(style = i) }; refresh()
                     }
                 }
                 chip(if (both) "Doppelpfeil ✓" else "Doppelpfeil", both) {

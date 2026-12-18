@@ -315,6 +315,13 @@ class MainActivity : ComponentActivity() {
         optRow.addView(tv, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(32)).apply { setMargins(dp(3), 0, dp(3), 0) })
     }
 
+    private fun lockButton() {
+        val b = IconButton(this, if (Prefs.rotSnap) Ic.LOCK else Ic.UNLOCK, null, "Drehen: einrasten bei 0°, 45°, 90° … (offen = frei drehen)")
+        b.iconDp = 20f; b.active = Prefs.rotSnap
+        b.setOnClickListener { Prefs.rotSnap = !Prefs.rotSnap; toast(if (Prefs.rotSnap) "Drehung rastet bei 0°, 45°, 90° … ein" else "Drehung frei"); refresh() }
+        optRow.addView(b, LinearLayout.LayoutParams(dp(38), dp(34)).apply { setMargins(dp(3), 0, dp(3), 0) })
+    }
+
     private fun buildOptions() {
         optRow.removeAllViews()
         val sel = ed.selected
@@ -339,11 +346,14 @@ class MainActivity : ComponentActivity() {
                         val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; textSize = 20f; typeface = fontFace(i, Prefs.tBold, Prefs.tItalic) }
                         cv.drawText("Abc 123", 4f, h / 2 + 7f, p) }) { i -> Prefs.tFont = i; upd() }
                 }
+                if (st != null) lockButton()
                 chip("Fett", Prefs.tBold) { Prefs.tBold = !Prefs.tBold; upd() }
                 chip("Kursiv", Prefs.tItalic) { Prefs.tItalic = !Prefs.tItalic; upd() }
                 chip(if (Prefs.tShadow) "Schatten ✓" else "Schatten", Prefs.tShadow) { Prefs.tShadow = !Prefs.tShadow; upd() }
                 if (Prefs.tShadow) chip("Schatten einstellen …") {
-                    sliders("Textschatten", listOf(Triple("Abstand", 0..40, Prefs.tShDist), Triple("Winkel", 0..359, Prefs.tShAngle), Triple("Weichheit", 0..30, Prefs.tShBlur), Triple("Deckkraft", 5..100, Prefs.tShAlpha))) { v ->
+                    fun withVals(t: TextEl, v: IntArray) = t.copy(shadow = true, shDist = v[0], shAngle = v[1], shBlur = v[2], shAlpha = v[3])
+                    sliders("Textschatten", listOf(Triple("Abstand", 0..40, Prefs.tShDist), Triple("Winkel", 0..359, Prefs.tShAngle), Triple("Weichheit", 0..30, Prefs.tShBlur), Triple("Deckkraft", 5..100, Prefs.tShAlpha)),
+                        live = { v -> ed.previewSelected((ed.selected as? TextEl)?.let { withVals(it, v) }) }) { v ->
                         Prefs.tShDist = v[0]; Prefs.tShAngle = v[1]; Prefs.tShBlur = v[2]; Prefs.tShAlpha = v[3]; upd() }
                 }
             }
@@ -376,6 +386,7 @@ class MainActivity : ComponentActivity() {
                     }
                 }
                 dashChip()
+                lockButton()
             }
             Tool.PIXEL, Tool.SOFTEN -> {
                 val px = ctx == Tool.PIXEL
@@ -393,6 +404,7 @@ class MainActivity : ComponentActivity() {
                 val vals = intArrayOf(1, 3, 5, 11, 31); val n = vals.map { if (it == 1) "1 Pixel" else "Ø $it × $it" }.toTypedArray()
                 chip("Bereich: " + n[vals.indexOf(Prefs.pickSample).coerceAtLeast(0)]) { choose("Aufnahmebereich", n, vals.indexOf(Prefs.pickSample), null) { i -> Prefs.pickSample = vals[i]; refresh() } }
             }
+            Tool.POINTER -> if (sel is ImageEl) lockButton()
             else -> {}
         }
     }
@@ -491,19 +503,32 @@ class MainActivity : ComponentActivity() {
             .setOnCancelListener { ed.clearCrop() }.showStyled()
     }
 
-    private fun sliders(title: String, specs: List<Triple<String, IntRange, Int>>, ok: (IntArray) -> Unit) {
-        val lay = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(10), dp(20), 0) }
+    /** Regler-Dialog. Mit [live] wird nicht abgedunkelt, sitzt unten und lässt Eingaben im Bild durch: Änderungen sind sofort sichtbar. */
+    private fun sliders(title: String, specs: List<Triple<String, IntRange, Int>>, live: ((IntArray) -> Unit)? = null, ok: (IntArray) -> Unit) {
+        val lay = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(if (live != null) 2 else 10), dp(20), 0) }
         val vals = IntArray(specs.size) { specs[it].third }
         specs.forEachIndexed { i, (name, range, def) ->
-            val l = TextView(this).apply { text = "$name: $def" }
+            val l = TextView(this).apply { text = "$name: $def"; if (live != null) textSize = 13f }
             lay.addView(l)
             lay.addView(SeekBar(this).apply { max = range.last - range.first; progress = def - range.first
                 setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                    override fun onProgressChanged(s: SeekBar, p: Int, u: Boolean) { vals[i] = p + range.first; l.text = "$name: ${vals[i]}" }
+                    override fun onProgressChanged(s: SeekBar, p: Int, u: Boolean) { vals[i] = p + range.first; l.text = "$name: ${vals[i]}"; if (u) live?.invoke(vals) }
                     override fun onStartTrackingTouch(s: SeekBar) {}
                     override fun onStopTrackingTouch(s: SeekBar) {} }) })
         }
-        AlertDialog.Builder(this).setTitle(title).setView(lay).setPositiveButton("Anwenden") { _, _ -> ok(vals) }.setNegativeButton("Abbrechen", null).showStyled()
+        val dlg = styled(AlertDialog.Builder(this).setTitle(title).setView(lay)
+            .setPositiveButton("Anwenden") { _, _ -> ed.previewSelected(null); ok(vals) }
+            .setNegativeButton("Abbrechen") { _, _ -> ed.previewSelected(null) }.create())
+        if (live != null) {
+            dlg.setCanceledOnTouchOutside(false)
+            dlg.setOnDismissListener { ed.previewSelected(null) }
+            dlg.window?.apply {
+                clearFlags(android.view.WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+                addFlags(android.view.WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL)
+                setGravity(Gravity.BOTTOM)
+            }
+        }
+        dlg.show()
     }
     private fun fx(f: (Bitmap) -> Bitmap) { try { ed.transform(f) } catch (e: Throwable) { toast("Nicht möglich: ${e.javaClass.simpleName}") } }
 

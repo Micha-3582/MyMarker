@@ -18,6 +18,8 @@ object Ic {
     const val SAVE = "M5,4 H17 L20,7 V20 H5 Z M8,4 V9 H15 V4 M8,20 V14 H17 V20"
     const val MORE = "M12,5 A1,1 0 1 0 12,5.01 M12,12 A1,1 0 1 0 12,12.01 M12,19 A1,1 0 1 0 12,19.01"
     const val POINTER = "M6,3 L6,19 L10,15 L13,21 L15.5,20 L12.5,14 L18,14 Z"
+    const val LOCK = "M6,11 H18 V20 H6 Z M8,11 V8 A4,4 0 0 1 16,8 V11"
+    const val UNLOCK = "M6,11 H18 V20 H6 Z M8,11 V8 A4,4 0 0 1 15.5,6.5"
     const val ARROW = "M20,4 L11.5,6.9 L15.7,8.3 L17.1,12.5 Z M3.68,19.68 L4.32,20.32 L16.02,8.62 L15.38,7.98 Z"   // Pfeil „Modern“, gefüllt
     const val RECT = "M5,6 H19 V18 H5 Z"
     const val ELLIPSE = "M3,12 A9,6 0 1 0 21,12 A9,6 0 1 0 3,12"

@@ -119,6 +119,8 @@ class EditorView(ctx: Context) : View(ctx) {
         tool = Tool.POINTER; selected = n; onSelect?.invoke()
     }
     var sticky = false
+    /** Live-Vorschau eines geänderten markierten Elements, ohne Undo-Schritt (null = aus). */
+    fun previewSelected(n: Element?) { if (n == null) { dragOrig = null; dragCur = null } else { dragOrig = selected; dragCur = n }; invalidate() }
     var textStyle: (TextEl) -> TextEl = { it }
     fun updateSelected(f: (Element) -> Element?) { val s = selected ?: return; val n = f(s) ?: return; if (n !== s) replace(s, n) }
     fun reorder(dir: Int) {
@@ -214,7 +216,7 @@ class EditorView(ctx: Context) : View(ctx) {
             val corners = listOf(PointF(r.left, r.top), PointF(r.right, r.top), PointF(r.right, r.bottom), PointF(r.left, r.bottom))
             corners.forEachIndexed { i, p -> out.add(i to rotPt(p, c, e.rot)) }
         }
-        if (e is TextEl || e is ImageEl) out.add(4 to rotPt(PointF(r.centerX(), r.top - off), c, e.rot))
+        if (e is TextEl || e is ImageEl || e is FormEl) out.add(4 to rotPt(PointF(r.centerX(), r.top - off), c, e.rot))
         return out
     }
     private fun drawSelection(c: Canvas, e: Element) {
@@ -444,7 +446,7 @@ class EditorView(ctx: Context) : View(ctx) {
             val c = o.center()
             val d = Math.toDegrees((atan2(p.y - c.y, p.x - c.x) - atan2(s.y - c.y, s.x - c.x)).toDouble()).toFloat()
             var target = o.rot + d
-            if (o !is LineEl) { val snap = (target / 15f).roundToInt() * 15f; if (abs(snap - target) < 3f) target = snap }
+            if (o !is LineEl && Prefs.rotSnap) { val snap = (target / 45f).roundToInt() * 45f; if (abs(snap - target) < 4f) target = snap }
             o.rotatedBy(if (o is LineEl) d else target - o.rot)
         }
         2 -> {

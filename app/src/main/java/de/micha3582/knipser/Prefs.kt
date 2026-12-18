@@ -22,6 +22,7 @@ object Prefs {
     var tShAngle get() = int("tShAngle", 45); set(v) = put("tShAngle", v)
     var tShBlur get() = int("tShBlur", 6); set(v) = put("tShBlur", v)
     var tShAlpha get() = int("tShAlpha", 60); set(v) = put("tShAlpha", v)
+    var rotSnap get() = sp.getBoolean("rotSnap", true); set(v) = sp.edit().putBoolean("rotSnap", v).apply()
     var imageBar get() = sp.getBoolean("imageBar", false); set(v) = sp.edit().putBoolean("imageBar", v).apply()
     fun getF(k: String, d: Float) = sp.getFloat(k, d)
     fun setF(k: String, v: Float) = sp.edit().putFloat(k, v).apply()

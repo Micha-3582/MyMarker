@@ -1,7 +1,7 @@
 # Abgleich Windows-Knipser ↔ Knipser-Android (Stand 16.12.2026)
 
-Referenz: `K:\Claude Projekte\Knipser` (EditorWindow, Settings, README) und Vault-Notiz Knipser.md.
-Status: ✅ vorhanden · ➖ auf Android nicht sinnvoll · ⏳ offen. Alles ✅ ist gebaut, aber noch nicht auf dem Handy getestet.
+Referenz: das Windows-Programm [Knipser](https://github.com/Micha-3582/Knipser).
+Status: ✅ vorhanden · ➖ auf Android nicht sinnvoll · ⏳ offen. 
 
 ## Aufnahme (Windows-spezifisch)
 | Funktion | Android |
@@ -13,7 +13,7 @@ Status: ✅ vorhanden · ➖ auf Android nicht sinnvoll · ⏳ offen. Alles ✅ 
 | Windows | Android |
 |---|---|
 | Auswahl, Elemente verschieben | ✅ |
-| Größe ändern (Griffe), Drehen | ✅ Ecken-Griffe, Drehgriff (rastet bei 15°) |
+| Größe ändern (Griffe), Drehen | ✅ Ecken-Griffe, Drehgriff (rastet auf Wunsch bei 45°, sonst frei) |
 | Pfeil + Spitzenstile (Klassisch, Spitz, Offen, Modern, Punkt) | ✅ |
 | Doppelpfeil | ✅ |
 | Pfeil/Linie nachträglich ändern (Stil, Doppelpfeil, Farbe, Stärke, Endpunkte) | ✅ Element wählen → Optionsleiste |
